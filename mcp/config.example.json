@@ -1,0 +1,8 @@
+{
+  "cidrs": ["10.144.144.0/24"],
+  "readonly": true,
+  "input_root": "adb-input",
+  "output_root": "adb-output",
+  "max_file_bytes": 33554432,
+  "max_output_bytes": 16384
+}

@@ -1,0 +1,31 @@
+# Gradle / Android
+.gradle/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
+*.keystore
+*.jks
+# Python
+__pycache__/
+*.pyc
+.venv/
+# Release & Orchestrator
+dist/
+.worktrees/
+.orchestrator/state.json
+.orchestrator/github_request.json
+.orchestrator/ci_feedback.json
+.orchestrator/receipts/
+.orchestrator/codex-home/
+.env
+*.pem
+*.key
+*.p12
+*.pfx
+credentials*
+secrets*
+node_modules/
+.DS_Store
+.kotlin/

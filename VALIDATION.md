@@ -1,0 +1,112 @@
+# 发布验收记录
+
+本次交付包含宿主机真实构建的调试 APK、本地生成的 MCP 与技能 ZIP、SHA-256 清单。已核对工作区中的 APK 和 Gradle 测试报告。GitHub Actions 尚未实际运行，Android 真机验证仍待完成。
+
+## 1. 验证环境
+
+| 环境 | 工具与用途 |
+| --- | --- |
+| 宿主机构建 | 显式使用缓存 JDK 17、Gradle 8.10.2。宿主机默认版本为 JDK 21.0.13.0.3、Gradle 8.8，本次构建没有使用这组默认版本。 |
+| 宿主机 Android 工具 | SDK 位于 `/opt/android-sdk`，Platform `android-35`、Build Tools `35.0.0`。已安装 `/opt/android-sdk/platform-tools/adb`，未提供 adb 的版本号。 |
+| 工作区容器 | Python 3.11.2，缓存 JDK 17.0.21.1、Gradle 8.10.2。没有本地 Android SDK 或 adb。本轮在此复跑 MCP 测试、检查构建报告、打包和验证产物。 |
+| 工程 | Kotlin 2.0.21、AGP 8.7.3、TestNG 7.10.2、Shizuku API 与 Provider 13.1.5。Android 最低 API 26，编译与目标 API 35。 |
+
+`app/VALIDATION.md` 记录的是宿主机构建前的容器检查。下列宿主机结果补充了该阶段因缺少 SDK 未能完成的验证。
+
+## 2. 自动化测试与构建
+
+容器内运行 `python3 scripts/verify.py --offline`，统一入口实际执行并写入 `build/verification/report.md` 和 `build/verification/report.json`。本地没有 Android SDK，因此该模式明确不构建 APK。
+
+| 容器检查 | 结果 |
+| --- | --- |
+| MCP 单元与 stdio | **41/41 通过** |
+| Android 工程、Manifest、资源和发布包契约 | **6/6 通过** |
+| Core Gradle JVM | **30/30 通过** |
+| 应用纯 JVM Gradle 验证子工程 | **16/16 通过** |
+
+`verification/` 只编译不依赖 `android.*` 的应用源码和测试替身。它不替代 Android Gradle Plugin 的设备和资源处理任务。
+
+从仓库根目录运行以下命令。Android 命令要求上表的 JDK、Gradle 与 Android SDK。
+
+```sh
+python3 -m unittest discover -s tests/mcp -v
+gradle :core:test :app:testDebugUnitTest :app:assembleDebug
+```
+
+| 检查 | 结果 | 证据 |
+| --- | --- | --- |
+| Python MCP | **41/41 通过** | 宿主机报告通过，容器复跑通过。覆盖策略、工具契约、执行器和 stdio 协议。 |
+| `:core:test` | **30/30 通过** | `core/build/test-results/test/` 下 6 份 XML，失败、错误、跳过均为 0。 |
+| `:app:testDebugUnitTest` | **16/16 通过** | `app/build/test-results/testDebugUnitTest/` 下 4 份 XML，失败、错误、跳过均为 0。 |
+| `:app:assembleDebug` | **成功** | 宿主机报告 `BUILD SUCCESSFUL in 2m 1s`，47 个任务全部执行。实际文件位于 `app/build/outputs/apk/debug/app-debug.apk`。 |
+
+宿主机构建报告的唯一 Kotlin 编译告警位于 `core/src/main/kotlin/dev/easytier/adb/core/AccessTokenManager.kt:15:24`。数据类主构造函数的可见性低于生成的 `copy()`。升级 Kotlin 2.1 前应复核调用方，考虑使用 `@ConsistentCopyVisibility` 并回归测试。本轮未改动核心代码。
+
+本次命名调整仅重新打包已有的宿主机 APK，未重新构建 Android 工程。容器复跑 Python 测试 41/41 通过，另用缓存的 Kotlin 2.0.21 编译器与 TestNG 7.10.2 直接复跑 Core 30/30 和 App 16/16 纯 JVM 测试，均通过。上表的 Gradle 结果来自此前宿主机构建。
+
+已复核原 APK 的字节数、SHA-256、ZIP 条目 CRC，以及 AndroidManifest.xml、classes.dex 和 resources.arsc 的存在性。打包后的 APK 与原文件逐字节相同。上述检查不覆盖安装、设备授权和真实连接。
+
+## 3. 发布文件与校验
+
+发布名使用 `软件名-版本号-平台.apk`。本次取自 `app_name` 的名称为 `EasyTier ADB`，去掉空格得到 `EasyTierADB`。Gradle 输出元数据中对应条目的 `versionName` 为 `0.1.0`，无 ABI 过滤。原包包含 `arm64-v8a`、`armeabi-v7a`、`x86` 和 `x86_64` 四种 ABI，故用 `universal` 标识多 ABI 调试构建。
+
+在仓库根目录执行以下命令。
+
+```sh
+python3 scripts/package_release.py
+sha256sum -c dist/SHA256SUMS.txt
+python3 -m zipfile -l dist/easytier-adb-mcp-skill.zip
+```
+
+| 发布文件 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| `dist/EasyTierADB-0.1.0-universal.apk` | 8,840,154 | `5a110499ffa567147d44d5617e7efd452d30d5e1a62ba6b2b905721eb55077aa` |
+| `dist/easytier-adb-mcp-skill.zip` | 25,427 | `2526c4eb9ffe134aabaf59bbbc1b496b7ec2db3a7a9767967d275892ef97fd1c` |
+| `dist/SHA256SUMS.txt` | 201 | `3080c59886199e69c4b93aca1c80c1cb510777f839d40d4f332ba8453bd971a4` |
+
+清单记录相对仓库根目录的两个产物路径，自身的摘要单独列在上表。运行 `sha256sum -c dist/SHA256SUMS.txt`，APK 和 ZIP 均返回 `OK`。对相同输入连续打包两次，三个文件逐字节一致。此结果只覆盖重新打包，重新编译签名的调试 APK 可能有不同摘要。
+
+### ZIP 内的 14 个文件
+
+```text
+README.md
+docs/security/security-model.md
+mcp/__init__.py
+mcp/__main__.py
+mcp/config.example.json
+mcp/easytier_adb_mcp/__init__.py
+mcp/easytier_adb_mcp/executor.py
+mcp/easytier_adb_mcp/policy.py
+mcp/easytier_adb_mcp/server.py
+mcp/easytier_adb_mcp/service.py
+mcp/easytier_adb_mcp/storage.py
+mcp/easytier_adb_mcp/tools.py
+mcp/server.py
+skill/easytier-wireless-adb/SKILL.md
+```
+
+- 逐项对照源码字节、排序与 CRC。所有条目使用固定时间 1980-01-01 00:00:00、Unix 普通文件权限 0644。配置模板只出现一次。
+- 在临时副本中改变文件权限和时间，加入缓存、字节码、环境文件、测试临时文件，生成的 ZIP 保持一致。输入文件、目录、父目录及输出符号链接均触发拒绝，外部文件保持不变。
+- 核对发布目录与清单，旧默认文件名已移除。临时目录测试覆盖名称去空白、构建版本优先、Gradle 版本回退、单 ABI 元数据、非法名称拒绝及版本变更后的旧包清理。单 ABI 分支只验证了命名函数，未构建分包。
+- 测试了跨工作目录启动、显式 `--apk`、缺少 APK、清理旧 APK 和附加产物校验。缺失 APK 时本地仅生成 ZIP 和相应清单，CI 会在上传前拒绝缺少 APK 的发布。
+- 解析 README 中的 JSON 与 TOML。解压后分别通过 `python3 -m mcp` 与 `python3 mcp/server.py` 启动 Mock stdio 服务，完成握手、10 个工具发现、健康检查、模拟连接、状态检查、只读诊断及断开。
+
+## 4. CI 验证范围
+
+工作流配置 Python 3.11、Temurin 17、Android Platform 35、Build Tools 35.0.0 与 Gradle 8.10.2，在 `ubuntu-latest` 和 `macos-latest` 矩阵上调用 `python3 scripts/verify.py --release`。上传模式 `dist/*-*-*.apk` 仅匹配版本化 APK，同时上传 ZIP、SHA-256 和 JSON/Markdown 验证报告。未配置 AI 服务调用或额外 Secret。尚待在 GitHub Actions 上验证运行环境及上传结果。
+
+## 5. Android 真机待复验
+
+### 现有版本
+
+- [ ] 安装调试 APK，逐项检查 Shizuku 未安装、未启动、拒绝授权、授权成功、权限撤销及 Binder 断开时的界面与审计记录。
+- [ ] 在两台自有设备上使用外部 EasyTier 异地组网。检查匹配、越界、多个匹配地址、切换与断网。VPN 地址匹配无法证明对端身份或可达性。
+- [ ] 核对演示状态、模拟 Peers、倒计时、急停及审计脱敏。检查剪贴板仅包含虚拟 IP、端口、只读标志和令牌占位符。
+- [ ] 确认内置模式显示未接入引擎。缺少隔离监听后端时真实启动请求应被拒绝，不应打开系统 adbd 端口。
+
+### 接入真实后端后
+
+- [ ] 集成并核验 EasyTier 原生引擎许可后，复验内置隧道生命周期、实际 Peers 与延迟。
+- [ ] 实现 `IsolatedAdbListener` 后，在已授权设备上验证无线 ADB 连接、隧道归属、真实来源 CIDR、会话认证、令牌过期和撤销。验证其他接口与未授权来源均无法访问。
+- [ ] 复验只读白名单、高危命令拒绝、文件边界、写入人工确认及审计脱敏。高危拒绝用例应在策略层截获，避免在设备上执行。
+- [ ] 复验一键急停、五分钟超时、失去授权、切换 VPN 和应用退出。确认已有会话终止、端口不再可达，关闭未确认时界面明确告警。
