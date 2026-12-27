@@ -1,0 +1,4 @@
+{
+  "action": "ci_push_and_check",
+  "workflow": "build-and-package.yml"
+}

@@ -1,0 +1,82 @@
+{
+  "project": "shizuku-easytier-adb",
+  "integration_branch": "integration",
+  "notes": "基于 Shizuku + EasyTier 的无线 ADB Android 工具与配套 AI MCP/Skill 套件；最终产物为 APK（Android CI/本地构建）与 easytier-adb-mcp-skill.zip（MCP + Skill + 校验清单）。",
+  "tasks": [
+    {
+      "id": "core-protocol-policy",
+      "title": "纯 Kotlin CIDR/命令策略/令牌与 EasyTier 配置核心",
+      "depends_on": [],
+      "effort": "high",
+      "min_turns": 20,
+      "step_limit": 70,
+      "allowed_paths": [
+        "core/",
+        "docs/security/"
+      ],
+      "goal": "实现纯 Kotlin 核心模块（不依赖 android.*）：EasyTier 虚拟 CIDR 校验、CommandPolicy 命令分级拦截（只读白名单/受控写操作/高危黑名单）、短期访问令牌生成与常量时间校验、审计日志脱敏、EasyTier 配置校验与示例模板，并附带完整单元测试。",
+      "acceptance_cmds": [
+        "test -d core && find core -name '*.kt' | grep -q ."
+      ]
+    },
+    {
+      "id": "mcp-server-skill",
+      "title": "AI MCP Server（stdio JSON-RPC）与 Agent Skill 工具包",
+      "depends_on": [],
+      "effort": "high",
+      "min_turns": 25,
+      "step_limit": 75,
+      "allowed_paths": [
+        "mcp/",
+        "skill/",
+        "tests/mcp/"
+      ],
+      "goal": "使用 Python 3.10+ 标准库实现标准 MCP stdio JSON-RPC 服务（initialize/tools/list/tools/call），提供 easytier_status、adb_devices/connect/disconnect、adb_shell（带策略拦截与 --readonly 模式）、adb_screenshot、adb_install_apk、adb_pull/push（防路径穿越）、health_check；配套 skill/easytier-wireless-adb/SKILL.md；使用 Mock 执行器跑通完整 pytest/unittest 单测。",
+      "acceptance_cmds": [
+        "python3 -m unittest discover -s tests/mcp -v"
+      ]
+    },
+    {
+      "id": "android-shizuku-easytier-app",
+      "title": "Android Shizuku + EasyTier 无线 ADB 客户端工程",
+      "depends_on": [
+        "core-protocol-policy"
+      ],
+      "effort": "high",
+      "min_turns": 25,
+      "step_limit": 75,
+      "allowed_paths": [
+        "app/",
+        "settings.gradle.kts",
+        "build.gradle.kts",
+        "gradle.properties",
+        "gradle/"
+      ],
+      "goal": "搭建标准 Android Gradle Kotlin DSL 工程（minSdk 26 / targetSdk 35，MIT/Apache-2.0 依赖，严禁 GPL）：ShizukuBridge 授权检测与 ADB TCP 控制、TunnelProvider 抽象（支持内置/外部 EasyTier 协同检测与 Mock 测试模式）、首页状态看板与一键急停、脱敏审计日志页、导出 MCP 连接配置片段（仅含虚拟 IP 与占位 Token）。",
+      "acceptance_cmds": [
+        "test -f app/src/main/AndroidManifest.xml && test -f settings.gradle.kts"
+      ]
+    },
+    {
+      "id": "release-packaging-ci",
+      "title": "APK+ZIP 发布打包脚本、Actions CI 与验收报告",
+      "depends_on": [
+        "mcp-server-skill",
+        "android-shizuku-easytier-app"
+      ],
+      "effort": "high",
+      "min_turns": 20,
+      "step_limit": 65,
+      "allowed_paths": [
+        "scripts/",
+        ".github/workflows/",
+        "README.md",
+        "VALIDATION.md"
+      ],
+      "goal": "编写 scripts/package_release.py 将 mcp/ + skill/ + 配置模板打包为 dist/easytier-adb-mcp-skill.zip（并收集已构建 APK、生成 SHA256SUMS.txt）；编写不含任何 AI API 调用的 .github/workflows/build-and-package.yml（跑 Python 单测 -> Android 构建 APK -> 运行打包脚本 -> 上传 Artifacts）；产出诚实清晰的 README.md 与 VALIDATION.md。",
+      "acceptance_cmds": [
+        "python3 scripts/package_release.py && test -f dist/easytier-adb-mcp-skill.zip && test -f VALIDATION.md"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,57 @@
+name: Build and package
+
+"on":
+  push:
+    branches: [main, "ci/*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15-intel]
+    steps:
+      # The managed repository uses 64-character SHA-256 commit IDs.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-35 build-tools;35.0.0"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+
+      - name: Run verification platform and build debug APK
+        run: python3 scripts/verify.py --release
+
+      - name: Upload debug APK, MCP ZIP, SHA256SUMS.txt and verification reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: easytier-adb-${{ matrix.os }}
+          if-no-files-found: error
+          path: |
+            dist/easytier-adb-mcp-skill.zip
+            dist/*-*-*.apk
+            dist/SHA256SUMS.txt
+            build/verification/report.md
+            build/verification/report.json
