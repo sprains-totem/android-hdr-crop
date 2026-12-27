@@ -20,7 +20,7 @@ jobs:
       - name: Initialize SHA-256 Git repository
         shell: bash
         run: git init --object-format=sha256 "$GITHUB_WORKSPACE"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           fetch-depth: 1
@@ -51,7 +51,7 @@ jobs:
       - name: Initialize SHA-256 Git repository
         shell: bash
         run: git init --object-format=sha256 "$GITHUB_WORKSPACE"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           fetch-depth: 1
@@ -84,7 +84,7 @@ jobs:
       - name: Initialize SHA-256 Git repository
         shell: bash
         run: git init --object-format=sha256 "$GITHUB_WORKSPACE"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           fetch-depth: 1
