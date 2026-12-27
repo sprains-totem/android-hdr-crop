@@ -1,0 +1,26 @@
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+credentials*
+secrets*
+dist/
+build/
+target/
+node_modules/
+__pycache__/
+*.pyc
+.venv/
+.gradle/
+.DS_Store
+# Local toolchain and crash artifacts
+.cargo/
+.rustup/
+apt/
+.linker-libs/
+rustup-init
+core

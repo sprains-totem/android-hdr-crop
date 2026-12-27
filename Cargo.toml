@@ -1,0 +1,18 @@
+[package]
+name = "localsend-easytier-core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Protocol and transport primitives for a LocalSend-compatible, EasyTier-aware file transfer core"
+repository = "https://example.invalid/localsend-easytier"
+
+[lib]
+name = "localsend_easytier_core"
+path = "src/lib.rs"
+
+[profile.release]
+lto = true
+codegen-units = 1
+
+[package.metadata]
+license-files = ["LICENSE"]
