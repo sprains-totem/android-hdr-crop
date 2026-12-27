@@ -1,1 +1,1 @@
-{"action":"gate_check","workflow":"build-and-package.yml"}
+{"action":"ci_push_and_check","workflow":"build-and-package.yml","message":"ci: use SHA-256 aware checkout for managed branch builds"}

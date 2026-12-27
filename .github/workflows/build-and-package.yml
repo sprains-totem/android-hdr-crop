@@ -19,7 +19,8 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     steps:
-      - uses: actions/checkout@v4
+      # The managed repository uses 64-character SHA-256 commit IDs.
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
