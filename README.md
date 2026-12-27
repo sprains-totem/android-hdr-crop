@@ -2,6 +2,25 @@
 
 LocalSend EasyTier 计划把 LocalSend 的局域网直传体验与 EasyTier 的异地虚拟组网结合起来。项目当前处于第一阶段，仓库提供一个不依赖第三方 crate 的 Rust 核心库。平台 UI、LocalSend 发现适配器和 EasyTier 适配器会在后续阶段接入。
 
+## 当前可运行交付
+
+仓库现在包含 localsend-easytier CLI。它是一个轻量、无第三方运行时依赖的
+Rust 程序，提供一次一连接的文件或 UTF-8 文本传输。
+
+    localsend-easytier self-test
+    localsend-easytier receive   localhost:0 sender received.bin
+    localsend-easytier send-file localhost:PORT sender ./photo.jpg
+    printf 'hello' | localsend-easytier send-text localhost:PORT sender
+
+接收端会输出实际端口，要求 LSET_SESSION_CODE 在两端相同且长度为 8 到 256 字节。
+接收端只接受显式允许的 sender，限制 64 MiB，验证 SHA-256，并且不会覆盖已有文件。
+监听地址拒绝通配符。程序使用明文 TCP，请只在回环或受保护的网络中使用。
+self-test 不需要会话码。
+
+cargo run -- self-test 可在开发机运行。预构建包包含可执行文件、MIT 许可证和本说明。
+每个包在 CI 中解包后执行版本、帮助、自检、文件传输、文本传输、拒绝错误会话和
+防覆盖测试，并附带 .sha256 文件。
+
 ## 第一阶段交付范围
 
 已落地的核心库位于 `src/`。
@@ -77,12 +96,25 @@ LocalSend 适配器负责兼容 LocalSend 的发现与用户体验。它把已�
 ```bash
 cargo fmt --all -- --check
 cargo test --all-targets
-bash scripts/package-core.sh linux-x86_64 tar.gz
+cargo build --release --bin localsend-easytier
+cargo run --release -- self-test
 ```
 
-当前打包脚本产生核心源代码包，用于验证命名和可复现输入。它不是带 UI 的桌面安装包，也不是 Android APK 或 iOS IPA。平台安装包会在第二、三阶段加入平台壳层后启用。
+GitHub Actions 会在 Ubuntu、macOS 和 Windows runner 上编译并上传以下真实便携包：
 
-GitHub Actions 草案在 `.github/workflows/ci.yml`，包括 Ubuntu、macOS、Windows 主机测试，Linux/Apple/Windows/Android/iOS 目标的 `cargo check`，以及五个平台标签的命名归档。工作流不调用任何 AI API。
+- localsend-easytier-0.1.0-linux-x86_64.tar.gz
+- localsend-easytier-0.1.0-macos-universal.tar.gz
+- localsend-easytier-0.1.0-windows-x86_64.zip
+
+Linux 包是静态 musl 构建，macOS 包是 Intel/Apple Silicon universal Mach-O，
+Windows 包是带 .exe 的便携 ZIP。它们是可运行便携包，不是图形安装向导。
+Android APK、iOS IPA、桌面 GUI、代码签名和自动更新仍未在本轮实现，原因是当前
+仓库没有移动平台或桌面壳工程。后续计划是接入平台壳层，再在模拟器、真机和签名
+环境中分别验证。
+
+GitHub Actions 还会在 Linux runner 上使用随机临时会话码和两个隔离 HOME 启动独立
+CLI 节点，完成发现、文件、文本和 SHA-256 校验的跨进程互联测试。工作流不调用
+任何 AI API。
 
 ## 当前状态
 

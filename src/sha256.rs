@@ -24,7 +24,7 @@ pub(crate) fn digest(input: &[u8]) -> [u8; 32] {
     data.extend_from_slice(&bit_len.to_be_bytes());
 
     let mut state = INITIAL;
-    for chunk in data.chunks_exact(64) {
+    for chunk in data.as_chunks::<64>().0 {
         let mut w = [0u32; 64];
         for (i, word) in w[..16].iter_mut().enumerate() {
             let start = i * 4;

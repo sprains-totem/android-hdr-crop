@@ -55,49 +55,72 @@ pub trait OverlayTransport: Send + Sync {
     fn listen(&self, endpoint: &Endpoint) -> io::Result<Box<dyn OverlayListener>>;
 }
 
-/// TCP implementation used for local development and loopback tests.
+/// Direct TCP on the supplied address. No discovery or encryption.
 #[derive(Clone, Debug)]
-pub struct LoopbackTransport {
+pub struct TcpTransport {
     connect_timeout: Duration,
+    io_timeout: Option<Duration>,
 }
 
-impl Default for LoopbackTransport {
+/// Compatibility name for existing loopback callers.
+pub type LoopbackTransport = TcpTransport;
+
+impl Default for TcpTransport {
     fn default() -> Self {
         Self {
             connect_timeout: Duration::from_secs(5),
+            io_timeout: None,
         }
     }
 }
 
-impl LoopbackTransport {
+impl TcpTransport {
     pub fn with_connect_timeout(connect_timeout: Duration) -> Self {
-        Self { connect_timeout }
+        Self {
+            connect_timeout,
+            ..Self::default()
+        }
+    }
+
+    /// Applies to connected sockets, leaving the initial listen wait unbounded.
+    pub fn with_io_timeout(mut self, timeout: Duration) -> Self {
+        self.io_timeout = Some(timeout);
+        self
     }
 }
 
-impl OverlayTransport for LoopbackTransport {
+fn configure(stream: TcpStream, timeout: Option<Duration>) -> io::Result<Box<dyn OverlayStream>> {
+    stream.set_nodelay(true)?;
+    stream.set_read_timeout(timeout)?;
+    stream.set_write_timeout(timeout)?;
+    Ok(Box::new(stream))
+}
+
+impl OverlayTransport for TcpTransport {
     fn connect(&self, endpoint: &Endpoint) -> io::Result<Box<dyn OverlayStream>> {
         let stream = TcpStream::connect_timeout(&endpoint.socket_addr(), self.connect_timeout)?;
-        stream.set_nodelay(true)?;
-        Ok(Box::new(stream))
+        configure(stream, self.io_timeout)
     }
 
     fn listen(&self, endpoint: &Endpoint) -> io::Result<Box<dyn OverlayListener>> {
         let listener = TcpListener::bind(endpoint.socket_addr())?;
         listener.set_nonblocking(false)?;
-        Ok(Box::new(LoopbackListener { listener }))
+        Ok(Box::new(LoopbackListener {
+            listener,
+            io_timeout: self.io_timeout,
+        }))
     }
 }
 
 pub struct LoopbackListener {
     listener: TcpListener,
+    io_timeout: Option<Duration>,
 }
 
 impl OverlayListener for LoopbackListener {
     fn accept(&self) -> io::Result<Box<dyn OverlayStream>> {
         let (stream, _) = self.listener.accept()?;
-        stream.set_nodelay(true)?;
-        Ok(Box::new(stream))
+        configure(stream, self.io_timeout)
     }
 
     fn local_endpoint(&self) -> Option<Endpoint> {

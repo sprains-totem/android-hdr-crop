@@ -14,7 +14,7 @@ pub use protocol::{
     TransferKind, TransferMetadata, TransferPayload, WireError,
 };
 pub use transport::{
-    Endpoint, LoopbackListener, LoopbackTransport, OverlayListener, OverlayTransport,
+    Endpoint, LoopbackListener, LoopbackTransport, OverlayListener, OverlayTransport, TcpTransport,
 };
 
 /// Protocol version used by the MVP wire framing.
