@@ -40,7 +40,8 @@ def run(binary, *args, env, data=None, success=True, timeout=12):
     result = subprocess.run([binary, *map(str, args)], input=data, env=env,
                             capture_output=True, timeout=timeout)
     if (result.returncode == 0) != success:
-        raise RuntimeError(f"unexpected status for {args[0]}")
+        detail = result.stderr.decode("utf-8", "replace").strip().replace("\n", " ")[:240]
+        raise RuntimeError(f"unexpected status for {args[0]}: {detail}")
     return result.stdout
 
 
@@ -56,6 +57,9 @@ def stop(process):
         process.kill()
     if process:
         process.wait()
+        for stream in (process.stdin, process.stdout, process.stderr):
+            if stream:
+                stream.close()
 
 
 def receiver(binary, host, sender, destination, env):
@@ -228,7 +232,9 @@ def timeout_probe(binary, host, env):
         else:
             raise RuntimeError("blackhole connection did not exercise timeout")
     finally:
+        stop(process)
         listener.close()
+        thread.join(timeout=1)
 
 
 def main():
@@ -238,55 +244,71 @@ def main():
     parser.add_argument("--peer-host")
     parser.add_argument("--mode", choices=("loopback", "bridge"), default="loopback")
     args = parser.parse_args()
-    peer = args.peer_host or args.bind_host
+    bind_host = "127.0.0.1" if args.bind_host == "localhost" else args.bind_host
+    peer = args.peer_host or bind_host
+    if peer == "localhost":
+        peer = "127.0.0.1"
     if args.mode == "bridge" and not args.peer_host:
         raise SystemExit("bridge mode requires --peer-host")
     binary = str(Path(args.binary).resolve())
     golden_vectors()
+    progress = lambda label: print(f"[integration] {label}", flush=True)
     with tempfile.TemporaryDirectory(prefix="lset-suite-") as root_name:
         root = Path(root_name)
         a, b = root / "node-a", root / "node-b"
         a.mkdir(); b.mkdir()
         code = os.urandom(24).hex()
         env_a, env_b = runtime_env(a, code), runtime_env(b, code)
-        discovery(binary, args.bind_host, peer, env_b)
-        transfer(binary, args.bind_host, peer, "sender-a", b / "empty 空😀.bin", b"", env_b, env_a)
-        transfer(binary, args.bind_host, peer, "sender-a", b / "text.txt", "中文 emoji 😀\n".encode(), env_b, env_a, text=True)
+        progress("discovery and malformed UDP packets")
+        discovery(binary, bind_host, peer, env_b)
+        progress("empty file")
+        transfer(binary, bind_host, peer, "sender-a", b / "empty 空😀.bin", b"", env_b, env_a)
+        progress("UTF-8 text")
+        transfer(binary, bind_host, peer, "sender-a", b / "text.txt", "中文 emoji 😀\n".encode(), env_b, env_a, text=True)
         payload = bytes((index * 17) & 255 for index in range(2 * 1024 * 1024))
-        transfer(binary, args.bind_host, peer, "sender-a", b / "multi chunk 文件.bin", payload, env_b, env_a)
-        transfer(binary, peer, args.bind_host, "sender-b", a / "back 空😀.bin", payload[:8193], env_a, env_b)
+        progress("multi-chunk binary")
+        transfer(binary, bind_host, peer, "sender-a", b / "multi chunk 文件.bin", payload, env_b, env_a)
+        progress("reverse direction")
+        transfer(binary, peer, bind_host, "sender-b", a / "back 空😀.bin", payload[:8193], env_a, env_b)
+        progress("continuous rounds")
         for index in range(3):
-            transfer(binary, args.bind_host, peer, "sender-a", b / f"round-{index}.txt", f"轮次 {index} 😀".encode(), env_b, env_a, text=True)
+            transfer(binary, bind_host, peer, "sender-a", b / f"round-{index}.txt", f"轮次 {index} 😀".encode(), env_b, env_a, text=True)
+        progress("concurrent connections")
         jobs = []
         for index in range(3):
             jobs.append((b / f"parallel-{index}.bin", bytes([index]) * 70000))
         with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
-            futures = [pool.submit(transfer, binary, args.bind_host, peer, "sender-a", path, data, env_b, env_a)
+            futures = [pool.submit(transfer, binary, bind_host, peer, "sender-a", path, data, env_b, env_a)
                        for path, data in jobs]
             for future in futures:
                 future.result()
+        progress("path and listener policy")
         existing = b / "existing.bin"; existing.write_bytes(b"keep")
-        run(binary, "receive", endpoint(args.bind_host, 0), "sender-a", existing, env=env_b, success=False)
+        run(binary, "receive", endpoint(bind_host, 0), "sender-a", existing, env=env_b, success=False)
         run(binary, "receive", "0.0.0.0:0", "sender-a", b / "wildcard", env=env_b, success=False)
+        progress("session code bounds")
         for bad in (None, "x" * 7, "x" * 257):
             bad_env = runtime_env(a, bad)
             if bad is None:
                 bad_env.pop("LSET_SESSION_CODE", None)
             run(binary, "send-text", endpoint(peer, 1), "sender-a", env=bad_env, data=b"x", success=False)
+        progress("connection timeout")
         timeout_probe(binary, peer, env_a)
+        progress("sender authorization")
         transfer_dest = b / "denied.bin"
         for sender, sender_code in (("other-sender", code), ("sender-a", os.urandom(24).hex())):
-            process, port = receiver(binary, args.bind_host, "sender-a", transfer_dest, env_b)
+            process, port = receiver(binary, bind_host, "sender-a", transfer_dest, env_b)
             try:
                 run(binary, "send-text", endpoint(peer, port), sender, env=runtime_env(a, sender_code), data=b"x", success=False)
                 if process.wait(timeout=8) == 0 or transfer_dest.exists():
                     raise RuntimeError("unauthorized transfer accepted")
             finally:
                 stop(process)
-        raw_failure(binary, args.bind_host, peer, "sender-a", code, b / "limit.bin", "limit")
-        raw_failure(binary, args.bind_host, peer, "sender-a", code, b / "truncate.bin", "truncate")
-        raw_failure(binary, args.bind_host, peer, "sender-a", code, b / "flip.bin", "flip")
-        raw_failure(binary, args.bind_host, peer, "sender-a", code, b / "unsafe.bin", "unsafe")
+        progress("fault injection")
+        raw_failure(binary, bind_host, peer, "sender-a", code, b / "limit.bin", "limit")
+        raw_failure(binary, bind_host, peer, "sender-a", code, b / "truncate.bin", "truncate")
+        raw_failure(binary, bind_host, peer, "sender-a", code, b / "flip.bin", "flip")
+        raw_failure(binary, bind_host, peer, "sender-a", code, b / "unsafe.bin", "unsafe")
     print("Passed LSET cross-platform discovery, matrix, concurrency, bounds, and fault checks")
 
 

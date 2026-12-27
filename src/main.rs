@@ -103,9 +103,13 @@ fn discover(addr: &OsString) -> Result<(), WireError> {
     let local = socket.local_addr()?;
     println!("Discovery listening on port {}", local.port());
     io::stdout().flush()?;
-    let mut packet = [0u8; 512];
+    let mut packet = [0u8; 4096];
     loop {
-        let (length, _peer) = socket.recv_from(&mut packet)?;
+        let (length, _peer) = match socket.recv_from(&mut packet) {
+            Ok(result) => result,
+            Err(error) if error.raw_os_error() == Some(10040) => continue,
+            Err(error) => return Err(error.into()),
+        };
         if let Some((node, port)) = parse_discovery_packet(&packet[..length]) {
             println!("Discovered {node} on port {port}");
             return Ok(());
