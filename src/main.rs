@@ -21,7 +21,7 @@ const HELP: &str = "LocalSend EasyTier (LSET v1) — one transfer per connection
   localsend-easytier send-file <host:port> <sender> <input-file>
   localsend-easytier send-text <host:port> <sender>   (read UTF-8 from stdin)
   localsend-easytier discover  <bind:port>
-  localsend-easytier announce  <discover-host:port> <node-id> <tcp-port>
+  localsend-easytier announce  <discover-host:port> <node-id> <tcp-port> [source-ip]
   localsend-easytier --help | --version
 
 Use localhost or an explicit IP address. Port 0 selects a free port on receive.
@@ -50,7 +50,10 @@ fn run(args: &[OsString]) -> Result<(), WireError> {
         }
         (Some("self-test"), [_]) => self_test(transport)?,
         (Some("discover"), [_, addr]) => discover(addr)?,
-        (Some("announce"), [_, addr, node, tcp_port]) => announce(addr, node, tcp_port)?,
+        (Some("announce"), [_, addr, node, tcp_port]) => announce(addr, node, tcp_port, None)?,
+        (Some("announce"), [_, addr, node, tcp_port, source]) => {
+            announce(addr, node, tcp_port, Some(source))?
+        }
         (Some("receive"), [_, addr, sender, path]) => {
             let endpoint = parse_endpoint(addr, true)?;
             let policy = policy(session()?, device(sender)?)?;
@@ -101,28 +104,21 @@ fn discover(addr: &OsString) -> Result<(), WireError> {
     println!("Discovery listening on port {}", local.port());
     io::stdout().flush()?;
     let mut packet = [0u8; 512];
-    let (length, peer) = socket.recv_from(&mut packet)?;
-    let payload = &packet[..length];
-    if !payload.starts_with(DISCOVERY_MAGIC) {
-        return Err(WireError::Protocol("invalid discovery announcement".into()));
+    loop {
+        let (length, _peer) = socket.recv_from(&mut packet)?;
+        if let Some((node, port)) = parse_discovery_packet(&packet[..length]) {
+            println!("Discovered {node} on port {port}");
+            return Ok(());
+        }
     }
-    let value = std::str::from_utf8(&payload[DISCOVERY_MAGIC.len()..])
-        .map_err(|_| WireError::Protocol("discovery name is not UTF-8".into()))?;
-    let (node, port) = value
-        .split_once(':')
-        .ok_or_else(|| WireError::Protocol("discovery announcement is incomplete".into()))?;
-    let node = DeviceId::new(node.to_owned())?;
-    let port: u16 = port
-        .parse()
-        .map_err(|_| WireError::Protocol("invalid discovery port".into()))?;
-    if port == 0 {
-        return Err(WireError::Protocol("invalid discovery port".into()));
-    }
-    println!("Discovered {node} at {}:{port}", peer.ip());
-    Ok(())
 }
 
-fn announce(addr: &OsString, node: &OsString, tcp_port: &OsString) -> Result<(), WireError> {
+fn announce(
+    addr: &OsString,
+    node: &OsString,
+    tcp_port: &OsString,
+    source: Option<&OsString>,
+) -> Result<(), WireError> {
     let endpoint = parse_endpoint(addr, false)?;
     let node = device(node)?;
     let port: u16 = tcp_port
@@ -133,12 +129,39 @@ fn announce(addr: &OsString, node: &OsString, tcp_port: &OsString) -> Result<(),
     if port == 0 {
         return Err(WireError::InvalidInput("invalid TCP port".into()));
     }
-    let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))?;
+    let source = source
+        .map(|value| {
+            value
+                .to_str()
+                .ok_or_else(|| WireError::InvalidInput("invalid source IP".into()))?
+                .parse::<IpAddr>()
+                .map_err(|_| WireError::InvalidInput("invalid source IP".into()))
+        })
+        .transpose()?
+        .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
+    if source.is_unspecified() || source.is_multicast() {
+        return Err(WireError::InvalidInput("source IP must be specific".into()));
+    }
+    let socket = UdpSocket::bind(SocketAddr::new(source, 0))?;
     let mut message = DISCOVERY_MAGIC.to_vec();
     message.extend_from_slice(format!("{node}:{port}").as_bytes());
     socket.send_to(&message, SocketAddr::new(endpoint.address, endpoint.port))?;
     println!("Announced {node} on port {port}");
     Ok(())
+}
+
+fn parse_discovery_packet(payload: &[u8]) -> Option<(DeviceId, u16)> {
+    if payload.len() <= DISCOVERY_MAGIC.len() || payload.len() > 512 {
+        return None;
+    }
+    let value = std::str::from_utf8(&payload[DISCOVERY_MAGIC.len()..]).ok()?;
+    let (node, port) = value.split_once(':')?;
+    if node.is_empty() || port.is_empty() || port.contains(':') {
+        return None;
+    }
+    let node = DeviceId::new(node.to_owned()).ok()?;
+    let port = port.parse::<u16>().ok()?;
+    (port != 0).then_some((node, port))
 }
 
 fn parse_endpoint(value: &OsString, listening: bool) -> Result<Endpoint, WireError> {
@@ -302,5 +325,28 @@ mod tests {
             assert!(parse_endpoint(&arg, true).is_err());
         }
         assert!(parse_endpoint(&OsString::from("[::]:0"), true).is_err());
+    }
+
+    #[test]
+    fn discovery_ignores_malformed_and_overlong_packets() {
+        assert!(parse_discovery_packet(b"wrong").is_none());
+        assert!(parse_discovery_packet(b"LSET-DISCOVERY-V1\0broken").is_none());
+        assert!(parse_discovery_packet(b"LSET-DISCOVERY-V1\0node:0").is_none());
+        assert!(parse_discovery_packet(&vec![b'x'; 513]).is_none());
+        let packet = b"LSET-DISCOVERY-V1\0synthetic-node:4242";
+        let (node, port) = parse_discovery_packet(packet).expect("valid fixture");
+        assert_eq!(node.as_str(), "synthetic-node");
+        assert_eq!(port, 4242);
+    }
+
+    #[test]
+    fn announce_rejects_wildcard_source() {
+        let result = announce(
+            &OsString::from("localhost:1"),
+            &OsString::from("synthetic-node"),
+            &OsString::from("4242"),
+            Some(&OsString::from("0.0.0.0")),
+        );
+        assert!(result.is_err());
     }
 }

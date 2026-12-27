@@ -12,10 +12,20 @@ jobs:
   host-test:
     name: host tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-15-intel, windows-latest]
+        include:
+          - os: ubuntu-latest
+            python: python3
+            binary: localsend-easytier
+          - os: macos-15-intel
+            python: python3
+            binary: localsend-easytier
+          - os: windows-latest
+            python: python
+            binary: localsend-easytier.exe
     steps:
       - name: Initialize SHA-256 Git repository
         shell: bash
@@ -32,6 +42,10 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Run unit and loopback tests
         run: cargo test --locked --all-targets
+      - name: Build native release binary for integration
+        run: cargo build --locked --release --bin localsend-easytier
+      - name: Run full native integration suite
+        run: ${{ matrix.python }} scripts/integration.py target/release/${{ matrix.binary }}
 
   target-check:
     name: cargo check (${{ matrix.target }})
@@ -140,3 +154,29 @@ jobs:
         run: cargo build --locked --release --bin localsend-easytier --target x86_64-unknown-linux-musl
       - name: Run isolated node discovery and transfer checks
         run: python3 scripts/integration.py target/x86_64-unknown-linux-musl/release/localsend-easytier
+
+  bridge:
+    name: isolated dual-container bridge
+    needs: [target-check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Initialize SHA-256 Git repository
+        shell: bash
+        run: git init --object-format=sha256 "$GITHUB_WORKSPACE"
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          token: ${{ github.token }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - name: Build static bridge binary
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
+        run: cargo build --locked --release --bin localsend-easytier --target x86_64-unknown-linux-musl
+      - name: Prepare isolated container image
+        run: docker pull alpine:3.20
+      - name: Run real-IP internal bridge checks
+        run: python3 scripts/container_bridge_test.py target/x86_64-unknown-linux-musl/release/localsend-easytier

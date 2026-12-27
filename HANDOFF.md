@@ -1,53 +1,47 @@
 # Handoff
 
-## 当前进度
+## 当前完成状态
 
-第一阶段产品架构、协议/组网抽象、安全校验 MVP、打包草案和文档已经落地。仓库包含 MIT 许可、标准库优先的 Rust crate `localsend-easytier-core`，版本 `0.1.0`。当前没有第三方 Rust crate。
+已将第一阶段核心补成可运行的 localsend-easytier CLI。程序支持 self-test、一次一连接
+的文件和 UTF-8 文本发送/接收，以及受限 UDP 节点发现和 announce。接收端使用显式
+sender 白名单、运行时会话码、64 MiB 限制、SHA-256 校验和 create_new 文件写入。
 
-本阶段已修复跨平台 CI 的 checkout 问题，并在受管分支 `ci/localsend-easytier` 完成真实 GitHub Actions 验证。
+工作流已改为真正编译 release 二进制并上传便携包。macOS job 使用 macos-15-intel，
+避免 macos-latest 长时间排队。Linux integration job 使用随机临时配置和隔离 HOME，
+启动独立 CLI 节点执行发现、文件、文本和摘要互联测试。
 
-## 已创建和修改文件
+## 最终 CI
 
-- `Cargo.toml`、`Cargo.lock`、`LICENSE`
-- `src/lib.rs`、`src/protocol.rs`、`src/sha256.rs`、`src/transport.rs`
-- `.github/workflows/ci.yml`
-- `scripts/package-core.sh`
-- `README.md`、`VALIDATION.md`、`HANDOFF.md`
-- `.gitignore`
+- 分支：ci/localsend-easytier
+- run：52079300135
+- URL：https://github.com/sprains-totem/android-hdr-crop/actions/runs/52079300135
+- commit：61227081a16e
+- 状态：completed / success
+- ci_wait_for_run 已以单次服务端等待完成
+- ci_list_artifacts 已核验三份未过期真实产物
 
-工作流在每个 checkout 前初始化 `git init --object-format=sha256`，并使用 `actions/checkout@v7`。这解决了受管 SHA-256 Git 仓库在 checkout v4 上的 fetch 失败。host-test、target-check 和 package-core 的所有矩阵 job 都已成功。
+## 产物
 
-## 已核验结果
+- localsend-easytier-0.1.0-linux-x86_64.tar.gz，260449 字节
+- localsend-easytier-0.1.0-macos-universal.tar.gz，389403 字节
+- localsend-easytier-0.1.0-windows-x86_64.zip，176264 字节
 
-- 本地 `cargo fmt --all` 通过。
-- 本地 `RUSTFLAGS=-Clinker=rust-lld cargo check --all-targets` 通过。
-- 本地测试二进制曾因容器缺少 C 启动对象而 SIGSEGV，未计为本地测试通过。
-- `github_ci` `ci_gate_check` 通过，未发现工作流违规、密钥模式、强 copyleft 清单或邮箱。
-- 最终 run：<https://github.com/sprains-totem/android-hdr-crop/actions/runs/52073308275>
-- 最终 run ID：`52073308275`
-- 最终状态：`completed` / `success`
-- 最终提交：`11693d2fca4d`
-- 最终 run 的 3 个 host-test、7 个 target-check 和 5 个 package-core job 全部通过。
-- `ci_wait_for_run` 已用单次服务端等待调用完成，没有用 sleep 循环轮询。
+每份 artifact 包含对应真实 release 可执行文件、README、LICENSE 和 SHA-256 文件。
+Linux 为 musl 静态构建，macOS 为 universal Mach-O，Windows 为便携 exe ZIP。
 
-## 最终产物
+## 已验证
 
-| 平台 | 文件名 |
-| --- | --- |
-| Linux x86_64 | `localsend-easytier-0.1.0-linux-x86_64.tar.gz` |
-| macOS universal | `localsend-easytier-0.1.0-macos-universal.tar.gz` |
-| Windows x86_64 | `localsend-easytier-0.1.0-windows-x86_64.zip` |
-| Android arm64 | `localsend-easytier-0.1.0-android-arm64.tar.gz` |
-| iOS arm64 | `localsend-easytier-0.1.0-ios-arm64.tar.gz` |
+本地 cargo fmt、musl cargo test、release build、解包 smoke test 和两节点发现/文件/
+文本/SHA-256 integration test 均通过。最终 CI 的 Ubuntu、macOS-15-intel、Windows
+host tests、7 个 target-check、integration 和三平台 package job 均成功。
 
-`ci_list_artifacts` 已核实以上五个未过期 artifact。它们是核心源代码归档，不是平台安装包。
+## 未完成边界
 
-## 交接与下一阶段
+Android APK、iOS IPA、桌面 GUI、签名、自动更新、移动权限/后台传输和真机测试尚未
+实现。Android/iOS 当前只有 cargo check。LocalSend 线上帧兼容、EasyTier 控制面和
+真实 LAN/虚拟网络互操作也待后续适配器阶段。CLI 明文 TCP 仅适用于回环或受保护网络。
 
-- LocalSend discovery、线上协议适配、确认/取消和 LAN 多设备互操作仍待实现与验证。
-- EasyTierTransport、加入/离开虚拟网络、路由状态和安全存储边界仍待实现与验证。
-- 桌面壳层、Android/iOS 壳层、分享面板、后台权限和接收目录安全存储仍待实现。
-- Android Emulator、iOS Simulator、实际设备、LAN 和 EasyTier 虚拟网络矩阵尚未执行。
-- 断点续传、批量任务、速率控制、可观测性、签名安装包和安全审计属于后续阶段。
+下一阶段应建立桌面和移动壳工程，接入 LocalSend 线上发现/HTTP 端点与 EasyTier
+Transport，完成模拟器、真机、签名和安全审计，再考虑断点续传与批量任务。
 
-没有将本地 SIGSEGV、此前 checkout 失败运行或未执行的真机/应用层测试写成通过。分支租约在本次交接完成后释放。
+分支租约将在本次交接完成后释放。

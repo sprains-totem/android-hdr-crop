@@ -323,7 +323,10 @@ pub fn receive_transfer(
             "payload exceeds configured size limit".into(),
         ));
     }
-    let mut bytes = Vec::with_capacity(metadata.size as usize);
+    let capacity = usize::try_from(metadata.size).map_err(|_| {
+        WireError::PolicyDenied("payload is not representable on this platform".into())
+    })?;
+    let mut bytes = Vec::with_capacity(capacity);
     loop {
         let (kind, chunk) = read_frame(&mut stream)?;
         match kind {
@@ -384,10 +387,15 @@ fn parse_offer(input: &[u8]) -> Result<TransferMetadata, WireError> {
 }
 
 fn sanitize_file_name(name: &str) -> Result<String, WireError> {
+    let windows_drive_path = name.as_bytes().get(1) == Some(&b':')
+        && name.as_bytes().first().is_some_and(u8::is_ascii_alphabetic);
     if name.is_empty()
         || name.len() > MAX_NAME_BYTES
         || name == "."
         || name == ".."
+        || name.starts_with('/')
+        || name.starts_with('\\')
+        || windows_drive_path
         || name.contains('/')
         || name.contains('\\')
         || name.chars().any(|c| c.is_control())
@@ -546,6 +554,7 @@ impl<'a> Cursor<'a> {
 mod tests {
     use super::*;
     use crate::transport::{Endpoint, LoopbackTransport, OverlayTransport};
+    use std::io::Cursor;
     use std::net::{IpAddr, Ipv4Addr};
     use std::thread;
 
@@ -643,6 +652,65 @@ mod tests {
     fn unsafe_file_names_are_rejected_before_network_use() {
         assert!(TransferPayload::file("../escape", "application/octet-stream", vec![1]).is_err());
         assert!(TransferPayload::file("folder/name", "application/octet-stream", vec![1]).is_err());
+        assert!(TransferPayload::file("/absolute", "application/octet-stream", vec![1]).is_err());
+        assert!(
+            TransferPayload::file("C:\\absolute", "application/octet-stream", vec![1]).is_err()
+        );
+        assert!(TransferPayload::file("line\nfeed", "application/octet-stream", vec![1]).is_err());
+        assert!(TransferPayload::file("文件 😀.bin", "application/octet-stream", vec![1]).is_ok());
         assert!(TransferPayload::file("", "application/octet-stream", vec![1]).is_err());
+    }
+
+    #[test]
+    fn session_code_boundaries_are_deterministic() {
+        assert!(SessionCode::from_bytes([0u8; 7]).is_err());
+        assert!(SessionCode::from_bytes([0u8; 8]).is_ok());
+        assert!(SessionCode::from_bytes([0u8; 256]).is_ok());
+        assert!(SessionCode::from_bytes([0u8; 257]).is_err());
+    }
+
+    #[test]
+    fn wire_frame_golden_vector_round_trips() {
+        let mut stream = Cursor::new(Vec::new());
+        write_frame(&mut stream, OFFER, &[0xaa, 0x00]).expect("write fixture");
+        assert_eq!(stream.get_ref(), b"LSET\x01\x03\x00\x00\x00\x02\xaa\x00");
+        stream.set_position(0);
+        assert_eq!(
+            read_frame(&mut stream).expect("read fixture"),
+            (OFFER, vec![0xaa, 0x00])
+        );
+    }
+
+    #[test]
+    fn auth_golden_vector_is_stable_across_platforms() {
+        let code = SessionCode::from_bytes(b"fixture-code").expect("code");
+        let sender = device("fixture-sender");
+        let client = [
+            0u8, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30, 31,
+        ];
+        let server = [
+            32u8, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52,
+            53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63,
+        ];
+        assert_eq!(
+            auth_tag(&code, &sender, &client, Some(&server)),
+            [
+                0x82, 0x39, 0x54, 0xc5, 0x45, 0xbb, 0x70, 0xbb, 0xf2, 0x96, 0x7f, 0x07, 0x9f, 0x6f,
+                0x74, 0xc0, 0x01, 0xc1, 0x9c, 0x01, 0x2e, 0x96, 0xa2, 0xbe, 0x7e, 0x23, 0xbe, 0x09,
+                0x52, 0x33, 0x60, 0x6c,
+            ]
+        );
+    }
+
+    #[test]
+    fn truncated_and_oversized_frames_fail_without_large_allocation() {
+        let mut truncated = Cursor::new(b"LSET\x01\x03\x00\x00\x00".to_vec());
+        assert!(matches!(read_frame(&mut truncated), Err(WireError::Io(_))));
+        let mut oversized = Cursor::new(b"LSET\x01\x03\x00\x10\x00\x01".to_vec());
+        assert!(matches!(
+            read_frame(&mut oversized),
+            Err(WireError::Protocol(_))
+        ));
     }
 }
