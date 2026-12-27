@@ -14,13 +14,15 @@
 ## Android 与发布交付
 
 - `android-shizuku-easytier-app` 已交付根 Gradle 工程、`app/`、Shizuku 状态与授权、隧道适配、端口控制抽象、审计、配置导出以及 Compose 界面。宿主机使用 JDK 17、Gradle 8.10.2 与 Android SDK 35 完成构建。核心测试 30/30、应用测试 16/16，已核对两组 XML 报告。
-- `release-packaging-ci` 新增 `scripts/package_release.py`、`.github/workflows/build-and-package.yml`、`README.md`、`VALIDATION.md` 并同步本文件。复跑 MCP 41/41 通过，SnakeYAML 解析工作流通过，GitHub Actions 尚未执行。
+- `release-packaging-ci` 新增 `scripts/package_release.py`、`.github/workflows/build-and-package.yml`、`README.md`、`VALIDATION.md` 并同步本文件。复跑 MCP 41/41 通过，SnakeYAML 解析初版工作流通过。
 - `dist/` 含宿主机真实调试包 `EasyTierADB-0.1.0-universal.apk`、14 个文件的 MCP 与技能 ZIP、SHA-256 清单。两次打包逐字节一致，校验与解压后的 Mock stdio 测试通过。完整文件清单、摘要和验证环境见 [VALIDATION.md](VALIDATION.md)。
 - 新增 `verification/` 纯 JVM Gradle 子工程、`tests/validation/` Android/打包契约测试与 `scripts/verify.py` 统一验证入口。容器用 `python3 scripts/verify.py --offline` 通过 MCP 41 项、Android 契约 6 项、Core 30 项与应用 JVM 16 项。
 - `.github/workflows/build-and-package.yml` 现在在 Ubuntu 与 macOS 矩阵执行统一入口，且监听受管 `ci/*` 分支，便于隔离分支触发真实 Actions。
 
+- 受管分支检出改用支持 SHA-256 提交的 `actions/checkout@v7`。Ubuntu 已通过云端构建。首次运行问题、运行链接和验证范围见 [VALIDATION.md](VALIDATION.md)。
+
 ## 后续工作
 
-1. 运行 GitHub Actions，核对三份上传产物。调试签名可能随环境变化，每次以当次清单为准。
+1. 核对跨平台 GitHub Actions 运行状态与产物。调试签名可能随环境变化，每次以当次清单为准。
 2. 按验收记录复验真机授权、外部 VPN、演示急停与审计。真实隔离监听和内置 EasyTier 引擎仍待接入，当前应用拒绝开启未经隔离的监听。
 3. 升级 Kotlin 2.1 前处理 `AccessTokenManager.kt` 中的数据类复制可见性告警。

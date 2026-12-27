@@ -1,1 +1,1 @@
-{"action":"ci_push_and_check","workflow":"build-and-package.yml","message":"ci: use SHA-256 aware checkout for managed branch builds"}
+{"action":"ci_push_and_check","workflow":"build-and-package.yml","message":"ci: use hosted macOS 15 Intel runners for Android matrix"}

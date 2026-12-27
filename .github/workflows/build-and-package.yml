@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-15-intel]
     steps:
       # The managed repository uses 64-character SHA-256 commit IDs.
       - uses: actions/checkout@v7
@@ -44,7 +44,8 @@ jobs:
       - name: Run verification platform and build debug APK
         run: python3 scripts/verify.py --release
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload debug APK, MCP ZIP, SHA256SUMS.txt and verification reports
+        uses: actions/upload-artifact@v4
         with:
           name: easytier-adb-${{ matrix.os }}
           if-no-files-found: error

@@ -1,6 +1,6 @@
 # 发布验收记录
 
-本次交付包含宿主机真实构建的调试 APK、本地生成的 MCP 与技能 ZIP、SHA-256 清单。已核对工作区中的 APK 和 Gradle 测试报告。GitHub Actions 尚未实际运行，Android 真机验证仍待完成。
+第 2 节记录本轮容器测试和此前宿主机构建，第 3 节列出本地文件摘要，第 4 节记录 GitHub Actions。调试 APK 的签名与摘要可能随构建环境而变化，请使用同一份产物中的校验清单。Android 真机验证仍待完成。
 
 ## 1. 验证环境
 
@@ -15,7 +15,7 @@
 
 ## 2. 自动化测试与构建
 
-容器内运行 `python3 scripts/verify.py --offline`，统一入口实际执行并写入 `build/verification/report.md` 和 `build/verification/report.json`。本地没有 Android SDK，因此该模式明确不构建 APK。
+容器内运行 `python3 scripts/verify.py --offline`，共 **93/93 通过**。报告写入 `build/verification/report.md` 和 `build/verification/report.json`。本地没有 Android SDK，因此该模式不构建 APK。
 
 | 容器检查 | 结果 |
 | --- | --- |
@@ -24,7 +24,9 @@
 | Core Gradle JVM | **30/30 通过** |
 | 应用纯 JVM Gradle 验证子工程 | **16/16 通过** |
 
-`verification/` 只编译不依赖 `android.*` 的应用源码和测试替身。它不替代 Android Gradle Plugin 的设备和资源处理任务。
+`verification/` 只编译不依赖 `android.*` 的应用源码和测试替身。Gradle 在本轮重新执行测试，验证脚本检查 XML 的生成时间、用例数量、失败、错误和跳过数，并确认 Android 插件注册了两项调试任务。另行测试了拒绝旧 XML、旧 APK 及清单不匹配的情况。
+
+### 此前的宿主机构建
 
 从仓库根目录运行以下命令。Android 命令要求上表的 JDK、Gradle 与 Android SDK。
 
@@ -46,7 +48,9 @@ gradle :core:test :app:testDebugUnitTest :app:assembleDebug
 
 已复核原 APK 的字节数、SHA-256、ZIP 条目 CRC，以及 AndroidManifest.xml、classes.dex 和 resources.arsc 的存在性。打包后的 APK 与原文件逐字节相同。上述检查不覆盖安装、设备授权和真实连接。
 
-## 3. 发布文件与校验
+## 3. 本地发布文件与校验
+
+本轮更新 README 后，使用工作区已有的宿主机 APK 重新打包两次。下表是本地结果。云端各平台的实际摘要以随包上传的 `dist/SHA256SUMS.txt` 为准。
 
 发布名使用 `软件名-版本号-平台.apk`。本次取自 `app_name` 的名称为 `EasyTier ADB`，去掉空格得到 `EasyTierADB`。Gradle 输出元数据中对应条目的 `versionName` 为 `0.1.0`，无 ABI 过滤。原包包含 `arm64-v8a`、`armeabi-v7a`、`x86` 和 `x86_64` 四种 ABI，故用 `universal` 标识多 ABI 调试构建。
 
@@ -61,8 +65,8 @@ python3 -m zipfile -l dist/easytier-adb-mcp-skill.zip
 | 发布文件 | 字节 | SHA-256 |
 | --- | ---: | --- |
 | `dist/EasyTierADB-0.1.0-universal.apk` | 8,840,154 | `5a110499ffa567147d44d5617e7efd452d30d5e1a62ba6b2b905721eb55077aa` |
-| `dist/easytier-adb-mcp-skill.zip` | 25,427 | `2526c4eb9ffe134aabaf59bbbc1b496b7ec2db3a7a9767967d275892ef97fd1c` |
-| `dist/SHA256SUMS.txt` | 201 | `3080c59886199e69c4b93aca1c80c1cb510777f839d40d4f332ba8453bd971a4` |
+| `dist/easytier-adb-mcp-skill.zip` | 25,585 | `b61b7e2b954e5f9cf6206b8fa258cf721cf8d950b70975d20585bda974dbee5a` |
+| `dist/SHA256SUMS.txt` | 201 | `fe99a42b712afcdd968d5061ba668b94ebbca192d169441df2ed81c9ff322777` |
 
 清单记录相对仓库根目录的两个产物路径，自身的摘要单独列在上表。运行 `sha256sum -c dist/SHA256SUMS.txt`，APK 和 ZIP 均返回 `OK`。对相同输入连续打包两次，三个文件逐字节一致。此结果只覆盖重新打包，重新编译签名的调试 APK 可能有不同摘要。
 
@@ -93,7 +97,11 @@ skill/easytier-wireless-adb/SKILL.md
 
 ## 4. CI 验证范围
 
-工作流配置 Python 3.11、Temurin 17、Android Platform 35、Build Tools 35.0.0 与 Gradle 8.10.2，在 `ubuntu-latest` 和 `macos-latest` 矩阵上调用 `python3 scripts/verify.py --release`。上传模式 `dist/*-*-*.apk` 仅匹配版本化 APK，同时上传 ZIP、SHA-256 和 JSON/Markdown 验证报告。未配置 AI 服务调用或额外 Secret。尚待在 GitHub Actions 上验证运行环境及上传结果。
+工作流配置 Python 3.11、Temurin 17、Android Platform 35、Build Tools 35.0.0 与 Gradle 8.10.2，在 `ubuntu-latest` 和 `macos-15-intel` 上调用 `python3 scripts/verify.py --release`。该模式先执行本地测试集，再要求 Android Gradle Plugin 执行 `:app:testDebugUnitTest` 与 `:app:assembleDebug`。应用的同一组 JVM 用例通过两个 Gradle 模块运行，不重复计算为新增用例。打包前检查 APK 的生成时间，上传前检查 APK 与编译输出逐字节相同、APK 和 ZIP 的 CRC 及清单两个摘要。
+
+[首次运行 52056469557](https://github.com/sprains-totem/android-hdr-crop/actions/runs/52056469557) 在两个系统上都止于检出步骤。`ci_get_run_logs` 返回 HTTP 401。公开检查注解显示 Git 无法找到对应的 64 位十六进制提交 ID。工作流改用支持 SHA-256 仓库的 `actions/checkout@v7`，保留只读权限并关闭凭据持久化。
+
+[第二次运行 52056922219](https://github.com/sprains-totem/android-hdr-crop/actions/runs/52056922219) 的 Ubuntu 任务成功编译并上传了 `easytier-adb-ubuntu-latest`（8,447,309 字节）。GitHub 提示 macOS ARM 运行器容量紧张，后续矩阵改用托管的 macOS 15 Intel 运行器。
 
 ## 5. Android 真机待复验
 
