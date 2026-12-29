@@ -1,0 +1,23 @@
+{
+  "max_concurrent_workers": 2,
+  "runner": "codex-worker",
+  "default_flags": ["--no-ws", "--mount-toolchains", "--with-gha-mcp"],
+  "log_dir": ".pirten-logs",
+  "tasks": [
+    {
+      "id": "sample",
+      "workspace": "examples/project",
+      "state_dir": ".pirten-tmp/sample",
+      "container_id": "sample-coder",
+      "goal": "Check the sample project and document the results.",
+      "local_verify_cmds": [["python", "-m", "unittest", "discover"]],
+      "enable_reviewer": true,
+      "min_turns": 25,
+      "wrap_up_turns": 72,
+      "hard_cap_turns": 100,
+      "turn_timeout_sec": 1800,
+      "max_retries": 4,
+      "max_review_cycles": 4
+    }
+  ]
+}
