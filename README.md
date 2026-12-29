@@ -1,6 +1,6 @@
 # LocalSend EasyTier
 
-LocalSend EasyTier 计划把 LocalSend 的局域网直传体验与 EasyTier 的异地虚拟组网结合起来。项目当前处于第一阶段，仓库提供一个不依赖第三方 crate 的 Rust 核心库。平台 UI、LocalSend 发现适配器和 EasyTier 适配器会在后续阶段接入。
+LocalSend EasyTier 计划把 LocalSend 的局域网直传体验与 EasyTier 的异地虚拟组网结合起来。仓库提供零第三方 crate 的 Rust 核心库、桌面 CLI 和 Android 原生应用壳。LocalSend 发现适配器和 EasyTier 适配器仍待接入。
 
 ## 当前可运行交付
 
@@ -57,7 +57,7 @@ MVP 的 `LSET` 帧是内部核心协议，尚未宣称与 LocalSend 的现有线
 ```text
 平台壳层
   ├─ Linux/macOS/Windows: Tauri 或原生壳层，调用 Rust 核心
-  └─ Android/iOS: Kotlin/Swift 壳层，通过 UniFFI 或 C ABI 调用 Rust 核心
+  └─ Android: Java Activity 通过 JNI 调用 Rust 核心，iOS 壳层待实现
         │
 会话协调器
   ├─ LocalSend 适配器：局域网发现、协议版本协商、设备展示和 LocalSend 端点映射
@@ -91,7 +91,7 @@ LocalSend 适配器负责兼容 LocalSend 的发现与用户体验。它把已�
 
 ## 构建与打包
 
-需要 Rust stable。核心没有外部 crate，因此联网只用于获取 Rust 工具链和 GitHub Actions runner 自身依赖。
+桌面构建需要 Rust stable。核心没有外部 crate。
 
 ```bash
 cargo fmt --all -- --check
@@ -108,13 +108,29 @@ GitHub Actions 会在 Ubuntu、macOS 和 Windows runner 上编译并上传以下
 
 Linux 包是静态 musl 构建，macOS 包是 Intel/Apple Silicon universal Mach-O，
 Windows 包是带 .exe 的便携 ZIP。它们是可运行便携包，不是图形安装向导。
-Android APK、iOS IPA、桌面 GUI、代码签名和自动更新仍未在本轮实现，原因是当前
-仓库没有移动平台或桌面壳工程。后续计划是接入平台壳层，再在模拟器、真机和签名
-环境中分别验证。
 
 GitHub Actions 还会在 Linux runner 上使用随机临时会话码和两个隔离 HOME 启动独立
 CLI 节点，完成发现、文件、文本和 SHA-256 校验的跨进程互联测试。工作流不调用
 任何 AI API。
+
+### Android Release（arm64-v8a）
+
+应用支持 API 26 起的设备，目标 API 35。自检执行 LSET v1 TCP 回环和 SHA-256 校验。发送时填对端 IP 和端口，接收时填本机具体 IP 和非零端口。先启动接收，两端使用相同的发送端 ID 和会话码。每次最多 64 KiB UTF-8 文本，接收等待连接 30 秒。仅在受保护网络中使用明文 TCP。
+
+Linux x86_64 需要 JDK 17、Gradle 8.10.2、Android SDK 35、Build Tools 35.0.0 和 NDK 27.2.12479018。设置好 `ANDROID_HOME` 后从仓库根目录执行。
+
+```bash
+rustup target add aarch64-linux-android
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
+cargo build --locked --release --lib --target aarch64-linux-android
+install -Dm644 target/aarch64-linux-android/release/liblocalsend_easytier_core.so \
+  android/app/src/main/jniLibs/arm64-v8a/liblocalsend_easytier_core.so
+gradle -p android --no-daemon --no-configuration-cache :app:assembleRelease
+python3 scripts/package_android.py
+```
+
+仅当环境变量 `RELEASE_KEYSTORE_PATH`、`RELEASE_KEYSTORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD` 全部非空且密钥库文件存在时，Gradle 才启用 Release 签名。默认输出 `app-release-unsigned.apk`，需在宿主机离线签名后安装。打包脚本优先选取 `app-release.apk`，切换签名模式前请清理旧构建产物。输出为 `dist/localsend-easytier-0.1.0-android-arm64-v8a.apk` 及其 `.sha256`。离线签名会改变摘要。
 
 ## 当前状态
 

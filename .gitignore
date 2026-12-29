@@ -16,6 +16,11 @@ __pycache__/
 *.pyc
 .venv/
 .gradle/
+android/local.properties
+android/.idea/
+android/app/src/main/jniLibs/
+*.apk
+*.aab
 .DS_Store
 # Local toolchain and crash artifacts
 .cargo/

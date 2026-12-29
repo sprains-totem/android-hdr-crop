@@ -180,3 +180,56 @@ jobs:
         run: docker pull alpine:3.20
       - name: Run real-IP internal bridge checks
         run: python3 scripts/container_bridge_test.py target/x86_64-unknown-linux-musl/release/localsend-easytier
+
+  android-release-apk:
+    name: Android release APK (arm64-v8a)
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Initialize SHA-256 Git repository
+        shell: bash
+        run: git init --object-format=sha256 "$GITHUB_WORKSPACE"
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          token: ${{ github.token }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0 ndk;27.2.12479018'
+          log-accepted-android-sdk-licenses: false
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Build and stage the Rust JNI library
+        env:
+          CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS: "-C link-arg=-Wl,-z,max-page-size=16384"
+        run: |
+          ndk_bin="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ndk_bin/aarch64-linux-android26-clang"
+          cargo build --locked --release --lib --target aarch64-linux-android
+          install -Dm644 target/aarch64-linux-android/release/liblocalsend_easytier_core.so \
+            android/app/src/main/jniLibs/arm64-v8a/liblocalsend_easytier_core.so
+      - name: Assemble unsigned Android Release
+        working-directory: android
+        run: gradle --no-daemon --no-configuration-cache :app:assembleRelease
+      - name: Verify native library, zipalign, aapt2 and package APK
+        id: apk
+        run: |
+          test -s android/app/build/outputs/apk/release/app-release-unsigned.apk
+          python3 scripts/package_android.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.apk.outputs.archive }}
+          path: |
+            dist/${{ steps.apk.outputs.archive }}
+            dist/${{ steps.apk.outputs.archive }}.sha256
+          compression-level: 0
+          if-no-files-found: error

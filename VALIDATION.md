@@ -1,59 +1,61 @@
 # Validation
 
+## Session 5 · Turn 1–2 · 2026-12-28
+
+仅本地验证，未推送、未触发 CI。下方 15/15 是 Session 4 历史结果。
+
+- Turn 1 宿主机只读裁判确认 `cargo fmt --all -- --check`、`cargo test --all-targets` 通过，共 16/16（库 12、CLI 4）。
+- Turn 1 临时 Rust 工具链下，`cargo test --locked --all-targets`、`cargo build --locked --release --bin localsend-easytier`、`python3 scripts/integration.py target/release/localsend-easytier` 和现有矩阵 7 个 `cargo check --locked --target <target> --all-targets` 通过。Windows GNU 检查提示已有的未使用导入。静态 musl 构建提示跳过不支持的 cdylib，CLI 构建与自检通过。
+- Turn 1 用 JDK 17 和 Android 35 API 声明编译 Activity，临时 Linux 副本启用 JNI 模块后以 `java -Xcheck:jni` 验证四个导出、回环自检、UTF-8 往返与错误会话码拒绝。该测试未使用 Android 运行时。
+- Turn 2 通过 `python3 -m py_compile scripts/package_android.py`、工作流 YAML 解析（15 个原 job 和 1 个 Android job）、Manifest XML 解析、应用 ID、JNI 名称及参数、库路径和上传输出的静态核对。`git check-ignore` 确认 Gradle 缓存、构建目录和暂存的原生库均被忽略。
+- 临时 ZIP 样本验证了两种文件名的选择顺序、损坏 ZIP、缺失或空库、与暂存库不符时拒绝、SHA-256 和 `GITHUB_OUTPUT`。用替身程序验证 PATH 和 SDK 工具查找及失败退出。
+
+尚未确认 Android NDK 链接、Gradle Release 组装、真实 APK 的 zipalign 和 aapt2、签名、安装或设备运行。尚未复跑云端矩阵。
+
+## Session 4 历史记录
+
 日期：2026-12-27
 
-## 本地容器
+## 本地验证
 
-已使用临时 Rust stable 1.101.0 工具链和 x86_64-unknown-linux-musl 目标执行：
+宿主机裁判已验证：
 
-- cargo fmt --all -- --check 通过。
-- cargo test --locked --target x86_64-unknown-linux-musl --all-targets 通过，库 5 项、CLI 2 项测试通过。
-- cargo build --locked --release --bin localsend-easytier --target x86_64-unknown-linux-musl 通过。
-- scripts/integration.py 通过。它用随机临时会话码、两个临时 HOME 和两个独立 CLI
-  节点验证 UDP 发现、文件传输、UTF-8 文本传输和两次 SHA-256 比较。
-- scripts/package.py linux-x86_64 通过。解包后的真实二进制完成版本、帮助、自检、
-  文件、文本、错误会话和防覆盖检查。
-- 本地 clippy 未执行，因为临时工具链没有安装 clippy 组件。没有把它记为通过。
+- `cargo fmt --all -- --check` 通过。
+- `cargo test --all-targets` 通过，库 9 项、CLI 4 项，共 13/13。
+- `cargo build --locked --release --bin localsend-easytier` 通过。
+- `python3 -m py_compile scripts/integration.py scripts/container_bridge_test.py` 通过。
+- `scripts/integration.py target/release/localsend-easytier` 通过全部 12 个阶段。
+
+套件覆盖 UDP 发现和畸形包容错、空文件、UTF-8/中文/emoji 文本、多分片二进制、Unicode 文件名、路径安全、防覆盖、双向与连续传输、并发连接、会话码边界、sender 白名单、通配符拒绝、超限帧、中途截断、摘要失配、超时和 LSET v1 黄金向量。`localhost` 在测试端统一使用 `127.0.0.1`。Windows UDP 超长包的 `WSAEMSGSIZE` 10040 已改为忽略并继续接收。
 
 ## GitHub Actions
 
-工作流为 .github/workflows/ci.yml，托管分支为 ci/localsend-easytier。
-最终 run URL：
-https://github.com/sprains-totem/android-hdr-crop/actions/runs/52079300135
+托管分支：`ci/localsend-easytier`
 
-最终 run ID：52079300135
-提交：61227081a16e
-状态：completed / success
+最终 run：52091720961
 
-通过的 job 包括 Ubuntu、macOS-15-Intel、Windows 主机测试，7 个跨目标 cargo check，
-isolated two-node integration，以及 Linux、macOS universal、Windows 三个平台的
-build and smoke-test。
+- 状态：completed / success
+- jobs：15/15 通过
+- Ubuntu、macOS-15-intel、Windows 原生 host tests：通过
+- Linux、macOS、Windows、Android、iOS 的 7 个 cargo check：通过
+- isolated two-node integration：通过
+- isolated dual-container bridge：通过。使用自定义 `--internal` Docker bridge、两个隔离容器和不同容器 IP，完成 UDP 发现、双向传输、摘要校验和策略拒绝。
+- 三平台 release 打包与冒烟：通过
 
-isolated two-node integration 使用运行时随机会话码和隔离 HOME，不写入真实节点地址、
-密钥或隐私。它启动真实 release CLI 进程，完成发现、文件、文本和 SHA-256 校验。
+真实产物（均未过期）：
 
-## 真实产物
-
-ci_list_artifacts 对最终 run 返回以下未过期 artifact。大小是 GitHub artifact 下载包
-大小，内部包含可执行文件和 README、LICENSE：
-
-| 文件名 | artifact 大小（字节） |
+| 产物 | 大小（字节） |
 | --- | ---: |
-| localsend-easytier-0.1.0-linux-x86_64.tar.gz | 260449 |
-| localsend-easytier-0.1.0-macos-universal.tar.gz | 389403 |
-| localsend-easytier-0.1.0-windows-x86_64.zip | 176264 |
+| `localsend-easytier-0.1.0-linux-x86_64.tar.gz` | 258274 |
+| `localsend-easytier-0.1.0-macos-universal.tar.gz` | 385909 |
+| `localsend-easytier-0.1.0-windows-x86_64.zip` | 174362 |
 
-Linux 是 x86_64 musl 静态 CLI。macOS 包由 x86_64 和 arm64 Mach-O 合成为
-universal 二进制。Windows 包包含 localsend-easytier.exe。每个 artifact 另带同名
-.sha256 文件。它们是可运行便携包，尚未提供图形安装向导或签名。
+## 依赖和安全边界
 
-## 移动端和真机边界
+核心保持零第三方 Rust crate。EasyTier 上游为 LGPL-3.0，本仓库不捆绑、不静态链接、不依赖 EasyTier，也不包含真实节点地址、密钥或控制面配置。EasyTier 仅保留外部进程或可插拔传输边界。
 
-Android APK 与 iOS IPA 本轮没有产出。仓库当前没有 Android/iOS 壳工程、签名配置、
-后台权限实现或移动端 UI。aarch64 Android/iOS 仅做 cargo check，不能视作 APK、IPA
-或真机验证。后续需建立平台壳工程，在模拟器和真机上验证权限、后台传输、接收目录，
-再在受控签名环境产出安装包。
+当前 CLI 使用明文 TCP，应只在回环或受保护网络中使用。测试使用运行时随机会话码、临时端口和隔离临时目录。
 
-LocalSend 线上协议互操作、EasyTier 真实控制面、桌面 GUI、代码签名、自动更新和
-真机矩阵也仍是后续工作。当前 CLI 使用明文 TCP，应只在回环或受保护网络使用。
-依赖门禁通过，核心没有第三方 Rust crate，CI 没有调用 AI API。
+## 尚未覆盖
+
+本轮没有产出 Android APK、iOS IPA、桌面 GUI 或图形安装器，也没有代码签名、自动更新、移动权限和后台传输验证。尚未进行 Android/iOS 真机、桌面真机、公网跨网 EasyTier、EasyTier 控制面互操作或 LocalSend 线上线协议互操作。上述目标需要后续平台壳层、受控签名环境、真实设备和外部 overlay 适配器。

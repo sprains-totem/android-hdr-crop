@@ -1,6 +1,6 @@
 use std::io;
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// An endpoint resolved by a discovery layer or EasyTier control plane.
 ///
@@ -59,6 +59,7 @@ pub trait OverlayTransport: Send + Sync {
 #[derive(Clone, Debug)]
 pub struct TcpTransport {
     connect_timeout: Duration,
+    accept_timeout: Option<Duration>,
     io_timeout: Option<Duration>,
 }
 
@@ -69,6 +70,7 @@ impl Default for TcpTransport {
     fn default() -> Self {
         Self {
             connect_timeout: Duration::from_secs(5),
+            accept_timeout: None,
             io_timeout: None,
         }
     }
@@ -82,7 +84,13 @@ impl TcpTransport {
         }
     }
 
-    /// Applies to connected sockets, leaving the initial listen wait unbounded.
+    /// Bound the initial wait for a peer. The CLI waits indefinitely by default.
+    pub fn with_accept_timeout(mut self, timeout: Duration) -> Self {
+        self.accept_timeout = Some(timeout);
+        self
+    }
+
+    /// Applies to connected sockets independently of the initial wait.
     pub fn with_io_timeout(mut self, timeout: Duration) -> Self {
         self.io_timeout = Some(timeout);
         self
@@ -104,9 +112,10 @@ impl OverlayTransport for TcpTransport {
 
     fn listen(&self, endpoint: &Endpoint) -> io::Result<Box<dyn OverlayListener>> {
         let listener = TcpListener::bind(endpoint.socket_addr())?;
-        listener.set_nonblocking(false)?;
+        listener.set_nonblocking(self.accept_timeout.is_some())?;
         Ok(Box::new(LoopbackListener {
             listener,
+            accept_timeout: self.accept_timeout,
             io_timeout: self.io_timeout,
         }))
     }
@@ -114,13 +123,34 @@ impl OverlayTransport for TcpTransport {
 
 pub struct LoopbackListener {
     listener: TcpListener,
+    accept_timeout: Option<Duration>,
     io_timeout: Option<Duration>,
 }
 
 impl OverlayListener for LoopbackListener {
     fn accept(&self) -> io::Result<Box<dyn OverlayStream>> {
-        let (stream, _) = self.listener.accept()?;
-        configure(stream, self.io_timeout)
+        let start = Instant::now();
+        loop {
+            match self.listener.accept() {
+                Ok((stream, _)) => {
+                    if self.accept_timeout.is_some() {
+                        stream.set_nonblocking(false)?;
+                    }
+                    return configure(stream, self.io_timeout);
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    let Some(timeout) = self.accept_timeout else {
+                        return Err(e);
+                    };
+                    let remaining = timeout.saturating_sub(start.elapsed());
+                    if remaining.is_zero() {
+                        return Err(io::ErrorKind::TimedOut.into());
+                    }
+                    std::thread::sleep(remaining.min(Duration::from_millis(25)));
+                }
+                Err(e) => return Err(e),
+            }
+        }
     }
 
     fn local_endpoint(&self) -> Option<Endpoint> {

@@ -5,12 +5,10 @@ use localsend_easytier_core::{
 use std::env;
 use std::ffi::OsString;
 use std::fs::{File, OpenOptions};
-use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::path::Path;
 use std::process::ExitCode;
-use std::thread;
 use std::time::Duration;
 
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
@@ -48,7 +46,10 @@ fn run(args: &[OsString]) -> Result<(), WireError> {
         (Some("-V" | "--version"), [_]) => {
             println!("localsend-easytier {}", env!("CARGO_PKG_VERSION"))
         }
-        (Some("self-test"), [_]) => self_test(transport)?,
+        (Some("self-test"), [_]) => {
+            localsend_easytier_core::self_test()?;
+            println!("Self-test passed: LSET v1 TCP loopback and SHA-256.");
+        }
         (Some("discover"), [_, addr]) => discover(addr)?,
         (Some("announce"), [_, addr, node, tcp_port]) => announce(addr, node, tcp_port, None)?,
         (Some("announce"), [_, addr, node, tcp_port, source]) => {
@@ -169,28 +170,7 @@ fn parse_discovery_packet(payload: &[u8]) -> Option<(DeviceId, u16)> {
 }
 
 fn parse_endpoint(value: &OsString, listening: bool) -> Result<Endpoint, WireError> {
-    let invalid =
-        || WireError::InvalidInput("expected localhost:port or a specific IP:port".into());
-    let value = value.to_str().ok_or_else(invalid)?;
-    let (address, port) = if let Some(port) = value.strip_prefix("localhost:") {
-        (
-            IpAddr::V4(Ipv4Addr::LOCALHOST),
-            port.parse().map_err(|_| invalid())?,
-        )
-    } else {
-        let socket: SocketAddr = value.parse().map_err(|_| invalid())?;
-        if matches!(socket, SocketAddr::V6(v6) if v6.scope_id() != 0) {
-            return Err(invalid());
-        }
-        (socket.ip().to_canonical(), socket.port())
-    };
-    if address.is_unspecified() || address.is_multicast() || address == Ipv4Addr::BROADCAST {
-        return Err(invalid());
-    }
-    if listening && port == 0 {
-        return Ok(Endpoint::ephemeral(address));
-    }
-    Ok(Endpoint::new(address, port)?)
+    localsend_easytier_core::parse_endpoint(value.to_str().unwrap_or_default(), listening)
 }
 
 fn device(value: &OsString) -> Result<DeviceId, WireError> {
@@ -279,32 +259,6 @@ fn receive(
     output.write_all(&received.bytes)?;
     output.sync_all()?;
     println!("Saved {} bytes. SHA-256 verified.", received.bytes.len());
-    Ok(())
-}
-
-fn self_test(transport: TcpTransport) -> Result<(), WireError> {
-    let listener = transport.listen(&Endpoint::ephemeral(Ipv4Addr::LOCALHOST.into()))?;
-    let endpoint = listener
-        .local_endpoint()
-        .ok_or_else(|| io::Error::other("missing local port"))?;
-    let sender = DeviceId::new("loopback")?;
-    // Synthetic data used only by this in-process test.
-    let code = SessionCode::from_bytes(RandomState::new().hash_one(endpoint.port).to_ne_bytes())?;
-    let policy = policy(code.clone(), sender.clone())?;
-    let payload = TransferPayload::text("test.txt", "LSET loopback")?;
-    let receiver =
-        thread::spawn(move || receive_transfer(&*listener, &DeviceId::new("receiver")?, &policy));
-    send_transfer(&transport, &endpoint, &sender, &code, &payload)?;
-    let received = receiver
-        .join()
-        .map_err(|_| io::Error::other("receiver thread failed"))??;
-    if received.sender != sender
-        || received.metadata != payload.metadata
-        || received.bytes != payload.bytes
-    {
-        return Err(WireError::IntegrityMismatch);
-    }
-    println!("Self-test passed: LSET v1 TCP loopback and SHA-256.");
     Ok(())
 }
 
