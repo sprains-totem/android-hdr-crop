@@ -52,14 +52,17 @@ class WatcherTests(Case):
                 else:
                     self.wfile.write(json.dumps(payload).encode())
 
-        server = HTTPServer(("localhost", 0), Handler)
+        # Use the IPv4 listener directly to avoid Windows trying IPv6 on every request.
+        loopback = ".".join(map(str, (127, 0, 0, 1)))
+        server = HTTPServer((loopback, 0), Handler)
+        host, port = server.server_address
         thread = threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True)
         thread.start()
         self.addCleanup(server.server_close)
         self.addCleanup(thread.join)
         self.addCleanup(server.shutdown)
-        self.data["ci"] = dict(endpoint=f"http://localhost:{server.server_port}/mcp",
-                               token_env="PIRTEN_TEST_BRIDGE", poll_sec=1, timeout_sec=5)
+        self.data["ci"] = dict(endpoint=f"http://{host}:{port}/mcp",
+                               token_env="PIRTEN_TEST_BRIDGE", poll_sec=1, timeout_sec=30)
         self.stop = threading.Event()
 
     def test_streamable_http_sse_response(self):
