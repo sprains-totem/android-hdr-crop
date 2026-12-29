@@ -1,6 +1,6 @@
 # 发布验收记录
 
-第 2 节记录本轮容器测试和此前宿主机构建，第 3 节列出本地文件摘要，第 4 节记录 GitHub Actions。调试 APK 的签名与摘要可能随构建环境而变化，请使用同一份产物中的校验清单。Android 真机验证仍待完成。
+第 2 节记录本轮容器测试和此前宿主机构建。第 3 节的摘要和第 4 节的历史 CI 成绩仅对应调试构建。本轮没有生成 Release APK，未推送或触发 CI。APK 需通过 GitHub Actions 或本地 Android Studio 构建并真机复验。
 
 ## 1. 验证环境
 
@@ -15,16 +15,22 @@
 
 ## 2. 自动化测试与构建
 
-容器内运行 `python3 scripts/verify.py --offline`，共 **94/94 通过**。报告写入 `build/verification/report.md` 和 `build/verification/report.json`。本地没有 Android SDK，因此该模式不构建 APK。
+容器内运行 `python3 scripts/verify.py --offline`，共 **98/98 通过**。报告写入 `build/verification/report.md` 和 `build/verification/report.json`。本地没有 Android SDK 或 adb。
 
 | 容器检查 | 结果 |
 | --- | --- |
 | MCP 单元与 stdio | **41/41 通过** |
-| Android 工程、Manifest、资源和发布包契约 | **6/6 通过** |
+| Android 工程、Manifest、资源和发布包契约 | **10/10 通过** |
 | Core Gradle JVM | **31/31 通过** |
 | 应用纯 JVM Gradle 验证子工程 | **16/16 通过** |
 
-`verification/` 只编译不依赖 `android.*` 的应用源码和测试替身。Gradle 在本轮重新执行测试，验证脚本检查 XML 的生成时间、用例数量、失败、错误和跳过数，并确认 Android 插件注册了两项调试任务。另行测试了拒绝旧 XML、旧 APK 及清单不匹配的情况。
+`verification/` 只编译不依赖 `android.*` 的应用源码和测试替身。Gradle 重新执行测试，脚本检查 XML 的生成时间、用例数量、失败、错误和跳过数。离线确认 Android 插件注册了 `testDebugUnitTest`、`testReleaseUnitTest` 和 `assembleRelease`，本轮未执行这三项 Android 任务。
+
+### Release 流水线离线检查
+
+- 通过临时 Gradle 初始化脚本检查实际配置。未提供签名变量时，Release 的 `signingConfig` 为空，压缩关闭。使用缓存的 SnakeYAML 解析工作流并核对矩阵、检出、验证入口和上传步骤。
+- 契约测试使用临时 ZIP 样本核对 Release 选包顺序、旧文件排除、`unsigned` 提示、ABI 与 `universal` 命名、文件内容和 SHA-256 清单。未生成密钥，未测试实际签名或验签。
+- 待宿主机或 CI 运行 `python3 scripts/verify.py --release`，检查真实 APK、ZIP 与同包清单。未签名产物需在隔离宿主机完成长期签名、验签和签名身份核对，随后按最终文件更新并复核清单，再进行真机测试。
 
 ### Core 收尾回归
 
@@ -48,13 +54,13 @@ gradle :core:test :app:testDebugUnitTest :app:assembleDebug
 | `:app:testDebugUnitTest` | **16/16 通过** | `app/build/test-results/testDebugUnitTest/` 下 4 份 XML，失败、错误、跳过均为 0。 |
 | `:app:assembleDebug` | **成功** | 宿主机报告 `BUILD SUCCESSFUL in 2m 1s`，47 个任务全部执行。实际文件位于 `app/build/outputs/apk/debug/app-debug.apk`。 |
 
-上表和下列本地 APK 对应此前的宿主机构建，早于本次 Core 修订。含本次变更的 APK 需通过 GitHub Actions 或本地 Android Studio 构建并真机复验。
+上表和下列本地 APK 对应此前的宿主机构建，早于本次 Core 修订。第 4 节的收尾 CI 已构建包含本次变更的调试 APK，仍待真机复验。
 
 已复核原 APK 的字节数、SHA-256、ZIP 条目 CRC，以及 AndroidManifest.xml、classes.dex 和 resources.arsc 的存在性。打包后的 APK 与原文件逐字节相同。上述检查不覆盖安装、设备授权和真实连接。
 
-## 3. 本地发布文件与校验
+## 3. 此前的本地调试文件与校验
 
-本轮更新安全模型文档后，使用工作区已有的宿主机 APK 重新打包两次。下表是本地结果。云端各平台的实际摘要以随包上传的 `dist/SHA256SUMS.txt` 为准。
+此前更新安全模型文档后，使用工作区已有的宿主机调试 APK 重新打包两次。下表是当时的本地结果。云端各平台的实际摘要以随包上传的 `dist/SHA256SUMS.txt` 为准。
 
 发布名使用 `软件名-版本号-平台.apk`。本次取自 `app_name` 的名称为 `EasyTier ADB`，去掉空格得到 `EasyTierADB`。Gradle 输出元数据中对应条目的 `versionName` 为 `0.1.0`，无 ABI 过滤。原包包含 `arm64-v8a`、`armeabi-v7a`、`x86` 和 `x86_64` 四种 ABI，故用 `universal` 标识多 ABI 调试构建。
 
@@ -101,7 +107,7 @@ skill/easytier-wireless-adb/SKILL.md
 
 ## 4. CI 验证范围
 
-工作流配置 Python 3.11、Temurin 17、Android Platform 35、Build Tools 35.0.0 与 Gradle 8.10.2，在 `ubuntu-latest` 和 `macos-15-intel` 上调用 `python3 scripts/verify.py --release`。该模式先执行本地测试集，再要求 Android Gradle Plugin 执行 `:app:testDebugUnitTest` 与 `:app:assembleDebug`。应用的同一组 JVM 用例通过两个 Gradle 模块运行，不重复计算为新增用例。打包前检查 APK 的生成时间，上传前检查 APK 与编译输出逐字节相同、APK 和 ZIP 的 CRC 及清单两个摘要。
+工作流配置 Python 3.11、Temurin 17、Android Platform 35、Build Tools 35.0.0 与 Gradle 8.10.2，在 `ubuntu-latest` 和 `macos-15-intel` 上调用 `python3 scripts/verify.py --release`。该模式执行本地测试集及 `:app:testDebugUnitTest`、`:app:testReleaseUnitTest` 和 `:app:assembleRelease`。同一组 JVM 用例不重复计算为新增用例。打包前检查 APK 的生成时间，上传前检查 APK 与编译输出逐字节相同、APK 和 ZIP 的 CRC 及清单两个摘要。以下为切换到 Release 前的 CI 记录。
 
 [首次运行 52056469557](https://github.com/sprains-totem/android-hdr-crop/actions/runs/52056469557) 在两个系统上都止于检出步骤。`ci_get_run_logs` 返回 HTTP 401。公开检查注解显示 Git 无法找到对应的 64 位十六进制提交 ID。工作流改用支持 SHA-256 仓库的 `actions/checkout@v7`，保留只读权限并关闭凭据持久化。
 
@@ -109,11 +115,22 @@ skill/easytier-wireless-adb/SKILL.md
 
 [跨平台基线 52057353709](https://github.com/sprains-totem/android-hdr-crop/actions/runs/52057353709) 的 Ubuntu 和 macOS 15 Intel 任务均成功。已通过受控 CI 工具核对两份产物记录，分别为 8,447,309 和 8,447,307 字节。
 
+### Core 收尾构建
+
+[运行 52058929532](https://github.com/sprains-totem/android-hdr-crop/actions/runs/52058929532) 对应受管分支 `ci/repair-core-1`、提交 `bc7ab05dea0a`。受控 CI 返回 `completed / success`，两个平台均通过测试、调试 APK 构建、打包校验和上传。
+
+| 任务 | 结论 | 产物名 | 字节 |
+| --- | --- | --- | ---: |
+| `ubuntu-latest` | 成功 | `easytier-adb-ubuntu-latest` | 8,447,389 |
+| `macos-15-intel` | 成功 | `easytier-adb-macos-15-intel` | 8,447,390 |
+
+通过 `ci_list_artifacts` 核对了两份产物的名称、大小与未过期状态。未下载云端产物做独立复核。使用时请按同包的 `dist/SHA256SUMS.txt` 校验，勿套用第 3 节的本地摘要。
+
 ## 5. Android 真机待复验
 
 ### 现有版本
 
-- [ ] 安装调试 APK，逐项检查 Shizuku 未安装、未启动、拒绝授权、授权成功、权限撤销及 Binder 断开时的界面与审计记录。
+- [ ] 安装已签名且验签通过的 Release APK，逐项检查 Shizuku 未安装、未启动、拒绝授权、授权成功、权限撤销及 Binder 断开时的界面与审计记录。
 - [ ] 在两台自有设备上使用外部 EasyTier 异地组网。检查匹配、越界、多个匹配地址、切换与断网。VPN 地址匹配无法证明对端身份或可达性。
 - [ ] 核对演示状态、模拟 Peers、倒计时、急停及审计脱敏。检查剪贴板仅包含虚拟 IP、端口、只读标志和令牌占位符。
 - [ ] 确认内置模式显示未接入引擎。缺少隔离监听后端时真实启动请求应被拒绝，不应打开系统 adbd 端口。

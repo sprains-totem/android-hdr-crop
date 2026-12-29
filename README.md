@@ -1,6 +1,6 @@
 # Shizuku + EasyTier 无线 ADB
 
-用 Android 应用查看 Shizuku 授权与 VPN 状态，用电脑上的 MCP 服务对已授权的 Android 设备做只读巡检。发布包包含调试 APK、可独立运行的 Python 服务、技能说明和校验清单。
+用 Android 应用查看 Shizuku 授权与 VPN 状态，用电脑上的 MCP 服务对已授权的 Android 设备做只读巡检。发布包包含 Release APK、可独立运行的 Python 服务、技能说明和校验清单。
 
 **当前版本可以构建安装，尚不能从应用开启真实的无线 ADB 监听。** Shizuku 隔离监听后端和内置 EasyTier 引擎仍待接入。建议先用 Mock 验证客户端配置。有独立受控入口的环境可使用电脑端 MCP 服务。
 
@@ -17,7 +17,7 @@
 
    服务通过标准输入输出传递 JSON-RPC，启动后会等待客户端请求。按 Ctrl+C 可退出手动启动的进程。使用 MCP 客户端时由客户端启动服务。
 2. 在 MCP 客户端配置 stdio 服务，先调用 `health_check` 确认 `mock` 和 `readonly` 均为真。用示例地址调用 `adb_connect`，再调用 `easytier_status` 和 `adb_shell`，诊断命令可用 `dumpsys battery`。最后调用 `adb_disconnect`。
-3. 可在自有测试机安装 `dist/EasyTierADB-0.1.0-universal.apk`。打开应用后刷新 Shizuku 状态。选择“演示”可查看虚拟地址、模拟延迟、五分钟倒计时、策略审计和急停。演示不会申请授权、打开端口或执行诊断命令。电脑和手机上的 Mock 彼此独立。
+3. 仅在签名校验通过后，才可在自有测试机安装 `dist/EasyTierADB-0.1.0-universal.apk`。若报告显示选用 `app-release-unsigned.apk`，请先在隔离宿主机签名。打开应用后刷新 Shizuku 状态。选择“演示”可查看虚拟地址、模拟延迟、五分钟倒计时、策略审计和急停。演示不会申请授权、打开端口或执行诊断命令。电脑和手机上的 Mock 彼此独立。
 4. 需要技能说明时，使用 [EasyTier 无线 ADB 技能](skill/easytier-wireless-adb/SKILL.md)。它列出了只读巡检、受控写入与排障步骤。
 
 ## 接入 MCP 客户端
@@ -87,11 +87,13 @@ args = ["/absolute/path/easytier-adb/mcp/server.py", "--mock", "--readonly", "--
 Android 工程使用 JDK 17、Gradle 8.10.2、AGP 8.7.3 和 Kotlin 2.0.21。最低 Android API 26，编译和目标 API 35。仓库使用系统 `gradle` 命令。先准备 Android SDK Platform 35 与 Build Tools 35.0.0，在仓库根目录依次执行以下命令。
 
 ```sh
-python3 -m unittest discover -s tests/mcp -v
-gradle :core:test :app:testDebugUnitTest :app:assembleDebug
-python3 scripts/package_release.py
+python3 scripts/verify.py --release
 sha256sum -c dist/SHA256SUMS.txt
 ```
+
+`--release` 运行 Python、Core、应用 JVM 及 Android Debug 和 Release 单元测试，执行 `:app:assembleRelease` 并打包。脚本只接受本次构建的 APK，优先选择 `app-release.apk`，其次选择 `app-release-unsigned.apk`。
+
+Gradle 仅在 `RELEASE_KEYSTORE_PATH`、`RELEASE_KEYSTORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD` 四个环境变量均非空且指定文件存在时启用签名。默认输出未签名 APK。请在隔离宿主机完成长期签名，用 `apksigner verify` 验签并核对签名身份。签名会改变 APK 摘要，签名后需用最终文件重新打包并校验清单。
 
 无 Android SDK 时可运行统一的容器验证入口。它执行 MCP、Android 工程契约、发布 ZIP、核心 Kotlin 和应用纯 JVM 测试，并写入 `build/verification/report.md` 与 `report.json`。
 
@@ -102,18 +104,18 @@ python3 scripts/verify.py --offline
 | 文件 | 说明 |
 | --- | --- |
 | `dist/easytier-adb-mcp-skill.zip` | 源码、技能、配置示例、安全模型和本说明。文件顺序、时间戳与 Unix 权限固定。 |
-| `dist/EasyTierADB-0.1.0-universal.apk` | 从 `app/build/outputs/apk/debug/app-debug.apk` 原样复制的调试构建。 |
+| `dist/EasyTierADB-0.1.0-universal.apk` | 从 `app/build/outputs/apk/release/` 原样复制的 Release APK。文件名不区分签名状态。 |
 | `dist/SHA256SUMS.txt` | 路径相对仓库根目录，包含发布文件的 SHA-256，清单自身除外。 |
 
 发布文件名使用 `软件名-版本号-平台.apk`。重命名只发生在打包阶段，Gradle 的输出路径保持不变。
 
 - 软件名取自 `app/src/main/res/values/strings.xml` 中的 `app_name`，去除空白后为 `EasyTierADB`。
 - 版本号优先取 APK 同目录 `output-metadata.json` 中与文件名匹配的 `versionName`。没有匹配记录时使用 `app/build.gradle.kts` 中的 `versionName`。
-- 平台优先取构建元数据中的 ABI。没有 ABI 过滤信息时，脚本检查 APK 内的原生库目录，单一 ABI 沿用其名称，例如 `arm64-v8a`。多 ABI 或无原生库时标记为 `universal`。本次发布的是多 ABI 调试包。
+- 平台优先取构建元数据中的 ABI。没有 ABI 过滤信息时，脚本检查 APK 内的原生库目录，单一 ABI 沿用其名称，例如 `arm64-v8a`。多 ABI 或无原生库时标记为 `universal`。
 
 可用 `python3 scripts/package_release.py --apk /path/to/build.apk` 指定本项目已有的 APK。若没有随附的构建元数据，请先确认 APK 与当前项目版本一致。仅打包 Python 服务与技能无需 Android SDK。若输入 APK 缺失，脚本会报告跳过，并清理旧的默认文件名和本应用先前的发布 APK。请将需要保留的历史版本存放在 `dist/` 之外。
 
-GitHub Actions 在推送到 main 或受管 `ci/*` 分支、面向 main 的拉取请求及手动触发时运行统一验证入口。Ubuntu 和 macOS 矩阵都会构建、打包并上传 APK、ZIP、SHA-256 清单和验证报告。工作流无需模型服务和额外凭据。调试 APK 只用于验证，重新构建时签名或构建环境变化会影响其摘要。
+GitHub Actions 在推送到 main 或受管 `ci/*` 分支、面向 main 的拉取请求及手动触发时运行统一验证入口。Ubuntu 和 macOS 矩阵上传 Release APK、ZIP、SHA-256 清单和验证报告。拉取请求使用未签名构建。其他构建可通过同名 Secrets 注入上述环境变量，密钥库须已在运行器上可用。工作流不会生成签名密钥。
 
 ## 依赖许可
 

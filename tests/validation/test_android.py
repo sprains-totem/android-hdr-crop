@@ -2,7 +2,10 @@
 from pathlib import Path
 import re
 import unittest
+from unittest.mock import patch
 from xml.etree import ElementTree
+
+from scripts import verify
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -11,6 +14,28 @@ ANDROID = "{http://schemas.android.com/apk/res/android}"
 
 
 class AndroidProjectTests(unittest.TestCase):
+    def test_release_signing_inputs(self):
+        build = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")
+        workflow = (ROOT / ".github/workflows/build-and-package.yml").read_text(encoding="utf-8")
+        for key in ("RELEASE_KEYSTORE_PATH", "RELEASE_KEYSTORE_PASSWORD",
+                    "RELEASE_KEY_ALIAS", "RELEASE_KEY_PASSWORD"):
+            self.assertIn(f'System.getenv("{key}")', build)
+            self.assertIn(f"secrets.{key}", workflow)
+        self.assertIn("isMinifyEnabled = false", build)
+        self.assertNotIn('getByName("debug")', build)
+
+    def test_release_gradle_tasks(self):
+        with (patch.object(verify.shutil, "which", return_value="gradle"),
+              patch.object(verify.subprocess, "run") as run,
+              patch("builtins.print")):
+            run.return_value.returncode = 0
+            verify.gradle(release=True, offline=True)
+        command = run.call_args.args[0]
+        for task in (":core:test", ":verification:test", ":app:testDebugUnitTest",
+                     ":app:testReleaseUnitTest", ":app:assembleRelease"):
+            self.assertIn(task, command)
+        self.assertNotIn(":app:assembleDebug", command)
+
     def test_sdk_and_compose(self):
         build = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")
         for key, value in (("minSdk", 26), ("targetSdk", 35), ("compileSdk", 35), ("compose", "true")):

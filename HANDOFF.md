@@ -28,7 +28,16 @@
 - 复用工作区已有的 `scripts/verify.py`、`tests/validation/`、`verification/`、Gradle 配置和矩阵工作流。`python3 scripts/verify.py --offline` 通过 **94/94**，含 MCP 41、工程及打包契约 6、Core 31、应用 JVM 16。报告位于 `build/verification/`。
 - 容器缺少 Android SDK 与 adb。更新安全文档后两次重打包，ZIP 全部 14 项与源码一致，`sha256sum -c dist/SHA256SUMS.txt` 通过。本地 APK 沿用此前宿主机构建，不包含本轮修改。摘要与待真机复验项见 [VALIDATION.md](VALIDATION.md)。
 
+- [收尾 CI 52058929532](https://github.com/sprains-totem/android-hdr-crop/actions/runs/52058929532) 对受管分支 `ci/repair-core-1` 的提交 `bc7ab05dea0a` 执行了 `python3 scripts/verify.py --release`。Ubuntu 与 macOS 15 Intel 均成功，已核对两份产物记录。真机复验请使用该次运行中的调试 APK 与同包校验清单。最终运行结果仅补记到本地交接文档，未再次触发构建。
+
+## Release 流水线改造（本轮本地）
+
+- 修改 `app/build.gradle.kts`、`scripts/verify.py`、`scripts/package_release.py`、`tests/validation/test_android.py`、`tests/validation/test_bundle.py` 和 `.github/workflows/build-and-package.yml`。同步 `README.md`、`VALIDATION.md` 和本文件。
+- Release 按四个环境变量和已有密钥库文件选择签名配置，保持关闭压缩。验证入口运行两种 Android 单测并构建 Release，优先收集本次生成的 `app-release.apk`，回退到 `app-release-unsigned.apk` 时报告标注 `unsigned`。未使用调试签名替代。
+- 本轮 `python3 scripts/verify.py --offline` 通过 **98/98**，含 MCP 41、工程和发布契约 10、Core 31、应用 JVM 16。另核对无签名配置的 Gradle 模型与工作流 YAML。容器无 SDK 或 adb，未执行 Android 构建、签名、验签或真机测试。未推送、未触发 CI，`dist/` 现有同名 APK 仍是旧调试包。
+
 ## 后续工作
 
-1. 使用对应 CI 构建和随包清单复验真机授权、外部 VPN、演示急停与审计。
-2. 真实隔离监听和内置 EasyTier 引擎仍待接入，当前应用拒绝开启未经隔离的监听。接入后再验证实际无线 ADB、来源限制和会话撤销。
+1. 宿主机或后续受控 CI 运行 `python3 scripts/verify.py --release`，核对 `dist/EasyTierADB-0.1.0-universal.apk`、ZIP、`dist/SHA256SUMS.txt` 及报告。未签名包交隔离宿主机长期签名、验签并重新生成清单。
+2. 使用已验签的 Release 包复验真机授权、外部 VPN、演示急停与审计。
+3. 真实隔离监听和内置 EasyTier 引擎仍待接入，当前应用拒绝开启未经隔离的监听。接入后再验证实际无线 ADB、来源限制和会话撤销。

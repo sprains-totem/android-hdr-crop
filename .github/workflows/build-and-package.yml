@@ -41,10 +41,17 @@ jobs:
         with:
           gradle-version: "8.10.2"
 
-      - name: Run verification platform and build debug APK
+      # Signing requires an existing keystore on the runner and all four secrets.
+      # Pull requests and incomplete signing setups produce an unsigned Release APK.
+      - name: Run tests and build Release APK (optional signing)
+        env:
+          RELEASE_KEYSTORE_PATH: ${{ github.event_name != 'pull_request' && secrets.RELEASE_KEYSTORE_PATH || '' }}
+          RELEASE_KEYSTORE_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.RELEASE_KEYSTORE_PASSWORD || '' }}
+          RELEASE_KEY_ALIAS: ${{ github.event_name != 'pull_request' && secrets.RELEASE_KEY_ALIAS || '' }}
+          RELEASE_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.RELEASE_KEY_PASSWORD || '' }}
         run: python3 scripts/verify.py --release
 
-      - name: Upload debug APK, MCP ZIP, SHA256SUMS.txt and verification reports
+      - name: Upload Release APK, MCP ZIP, SHA256SUMS.txt and verification reports
         uses: actions/upload-artifact@v4
         with:
           name: easytier-adb-${{ matrix.os }}

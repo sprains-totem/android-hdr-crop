@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the portable MCP bundle and collect an existing debug APK. Python 3.10+."""
+"""Build the portable MCP bundle and collect an existing Release APK. Python 3.10+."""
 
 import argparse
 import hashlib
@@ -17,7 +17,9 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
-DEFAULT_APK = ROOT / "app/build/outputs/apk/debug/app-debug.apk"
+RELEASE_DIR = ROOT / "app/build/outputs/apk/release"
+RELEASE_APK = RELEASE_DIR / "app-release.apk"
+UNSIGNED_APK = RELEASE_DIR / "app-release-unsigned.apk"
 STRINGS = ROOT / "app/src/main/res/values/strings.xml"
 PLATFORMS = {"universal", "arm64-v8a", "armeabi-v7a", "armeabi", "x86", "x86_64", "riscv64"}
 BUNDLE = "easytier-adb-mcp-skill.zip"
@@ -142,13 +144,21 @@ def apk_filename(apk: Path, name: str, staged: Path) -> str:
     return f"{name}-{version}-{abi}.apk"
 
 
-def package(apk: Path) -> None:
+def find_release_apk(since_ns: int = 0) -> Path | None:
+    # A previous signed output can remain after an unsigned rebuild.
+    for apk in (RELEASE_APK, UNSIGNED_APK):
+        if apk.is_file() and apk.stat().st_mtime_ns >= since_ns:
+            return apk
+    return None
+
+
+def package(apk: Path | None) -> None:
     files = source_snapshot()
     DIST.mkdir(exist_ok=True)
     # Include additional artifacts in the manifest, but never follow output links.
     artifacts = set(walk(DIST, sources=False)) - {DIST / SUMS}
     name = application_name() if STRINGS.exists() else None
-    previous = {DIST / DEFAULT_APK.name} & artifacts
+    previous = {DIST / raw for raw in ("app-debug.apk", RELEASE_APK.name, UNSIGNED_APK.name)} & artifacts
     if name:
         previous.update(
             p for p in artifacts
@@ -160,10 +170,10 @@ def package(apk: Path) -> None:
         outputs = {DIST / BUNDLE: stage / BUNDLE}
         filename = None
         try:
-            source = open_input(apk)
+            source = open_input(apk) if apk is not None else None
         except FileNotFoundError:
             source = None
-        if source is not None:
+        if apk is not None and source is not None:
             staged = stage / "input.apk"
             with source, staged.open("wb") as target:
                 shutil.copyfileobj(source, target)
@@ -183,17 +193,19 @@ def package(apk: Path) -> None:
             obsolete.unlink()
         (stage / SUMS).replace(DIST / SUMS)
     print(f"APK: collected as {filename}" if filename else "APK: missing, skipped (ZIP-only release)")
+    if filename and apk is not None and apk.name == UNSIGNED_APK.name:
+        print("unsigned Release APK requires host signing and verification before installation")
     print(f"dist/{SUMS} ({len(files)} files in ZIP)")
     print("".join(lines), end="")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--apk", type=Path, default=DEFAULT_APK,
-                        help="existing APK to publish as dist/<app>-<version>-<ABI or universal>.apk")
+    parser.add_argument("--apk", type=Path,
+                        help="override automatic Release APK selection with an existing APK")
     args = parser.parse_args()
     try:
-        package(Path(os.path.abspath(args.apk.expanduser())))
+        package(Path(os.path.abspath(args.apk.expanduser())) if args.apk else find_release_apk())
     except (OSError, ValueError, RuntimeError, ElementTree.ParseError, zipfile.BadZipFile) as error:
         print(f"Release failed: {error}", file=sys.stderr)
         return 1

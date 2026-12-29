@@ -19,7 +19,6 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 REPORT = ROOT / "build/verification"
-APK = ROOT / "app/build/outputs/apk/debug/app-debug.apk"
 BUNDLE = "easytier-adb-mcp-skill.zip"
 
 
@@ -55,17 +54,18 @@ def gradle(release, offline):
         command.append("--offline")
     command.append(":verification:test")
     if release:
-        command.extend([":app:testDebugUnitTest", ":app:assembleDebug"])
+        command.extend([":app:testDebugUnitTest", ":app:testReleaseUnitTest", ":app:assembleRelease"])
     else:
         command.extend([":app:tasks", "--all"])
-    print(" ".join(command), flush=True)
+    print("gradle", *command[1:], flush=True)
     proc = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                           text=True, errors="replace", timeout=1500, env=environment)
     if proc.returncode:
-        print(proc.stdout, file=sys.stderr)
-        raise ValueError(f"Gradle exited with {proc.returncode}")
+        # Signing failures can include private paths and aliases in Gradle's output.
+        failed = re.findall(r"^> Task (:[\w:]+) FAILED$", proc.stdout, re.M)
+        raise ValueError(" ".join([f"Gradle exited with {proc.returncode}", *failed]))
     if not release:
-        for task in ("testDebugUnitTest", "assembleDebug"):
+        for task in ("testDebugUnitTest", "testReleaseUnitTest", "assembleRelease"):
             require(re.search(rf"^{task}\s", proc.stdout, re.M), f"Missing Android task {task}")
     return " ".join(command[1:])
 
@@ -108,9 +108,20 @@ def check_release(dist, source):
 
 
 def package(started):
-    require(APK.is_file() and APK.stat().st_mtime_ns >= started, "Missing or stale debug APK")
-    subprocess.run([sys.executable, "scripts/package_release.py"], cwd=ROOT, check=True, timeout=120)
-    return check_release(ROOT / "dist", APK)
+    from scripts import package_release
+
+    apk = package_release.find_release_apk(started)
+    require(apk is not None, "Missing or stale Release APK")
+    subprocess.run([sys.executable, "scripts/package_release.py", "--apk", str(apk)],
+                   cwd=ROOT, check=True, timeout=120)
+    artifacts = check_release(ROOT / "dist", apk)
+    if apk == package_release.UNSIGNED_APK:
+        status = "unsigned, requires host signing and verification"
+    else:
+        status = "signature not verified"
+        if package_release.UNSIGNED_APK.is_file():
+            status += ", separate unsigned output not packaged"
+    return f"{apk.name} ({status}) → {artifacts}"
 
 
 def write_report(mode, rows):
@@ -135,7 +146,7 @@ def write_report(mode, rows):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--offline", action="store_true", help="Use cached Gradle dependencies only")
-    parser.add_argument("--release", action="store_true", help="Require Android SDK, assemble and package debug APK")
+    parser.add_argument("--release", action="store_true", help="Require Android SDK, assemble and package Release APK")
     args = parser.parse_args()
     sys.path.insert(0, str(ROOT))
     REPORT.mkdir(parents=True, exist_ok=True)
@@ -158,8 +169,9 @@ def main():
         step("Core", junit_results, "core", "test", started)
         step("App JVM tests", junit_results, "verification", "test", started)
         if args.release:
-            step("Android unit tests", junit_results, "app", "testDebugUnitTest", started)
-            step("Debug package", package, started)
+            step("Android Debug unit tests", junit_results, "app", "testDebugUnitTest", started)
+            step("Android Release unit tests", junit_results, "app", "testReleaseUnitTest", started)
+            step("Release package", package, started)
     except Exception:
         return 1
     finally:
